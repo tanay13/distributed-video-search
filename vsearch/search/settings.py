@@ -20,3 +20,7 @@ RERANK_PAD_SEC = float(os.getenv("RERANK_PAD_SEC", "1.0"))   # context added bef
 CANDIDATE_TRANSCRIPTS = int(os.getenv("CANDIDATE_TRANSCRIPTS", "50"))   # transcript pieces to fetch
 W_VISUAL = float(os.getenv("W_VISUAL", "0.8"))      # default modality weights for a plain query
 W_SPEECH = float(os.getenv("W_SPEECH", "0.2"))
+
+# --- timeline
+TIMELINE_JOIN_SEC = float(os.getenv("TIMELINE_JOIN_SEC", "0.5"))          # speech pieces this close across a segment boundary = one
+TIMELINE_VISUAL_GAP_SEC = float(os.getenv("TIMELINE_VISUAL_GAP_SEC", "10.0"))  # frames this close = one visual interval
