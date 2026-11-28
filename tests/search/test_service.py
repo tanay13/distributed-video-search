@@ -7,19 +7,20 @@ from vsearch.search import retrieve, service
 
 
 class FakeConn:
-    def __init__(self, rows):
-        self.rows, self.last_params = rows, None
+    def __init__(self, rows, speech=()):
+        self.rows, self.speech, self.last_params, self._cur = rows, list(speech), None, None
 
     def execute(self, sql, params):
         self.last_params = params
+        self._cur = self.speech if "transcripts" in sql else self.rows
         return self
 
     def fetchall(self):
-        return self.rows
+        return self._cur
 
 
-def _patch(monkeypatch, rows):
-    conn = FakeConn(rows)
+def _patch(monkeypatch, rows, speech=()):
+    conn = FakeConn(rows, speech)
 
     @contextmanager
     def fake_connect():
@@ -64,3 +65,16 @@ def test_keep_near_best():
     hits = [("A", "a", 1.0, 0.30), ("A", "a", 2.0, 0.27), ("A", "a", 3.0, 0.10)]
     assert [h[2] for h in retrieve.keep_near_best(hits, 0.05)] == [1.0, 2.0]
     assert retrieve.keep_near_best([], 0.05) == []
+
+
+def test_speech_match_is_found_without_visual_hits(monkeypatch):
+    # "where does he say deadlock": CLIP finds nothing, one transcript piece 30-33s matches.
+    _patch(monkeypatch, [], speech=[("A", "a.mp4", 30.0, 33.0, 0.9)])
+    [m] = service.search("deadlock")
+    assert (m.video_id, m.start_sec, m.end_sec) == ("A", 30.0, 33.0)
+
+
+def test_speech_boosts_the_visual_hit_it_overlaps(monkeypatch):
+    rows = [("A", "a.mp4", 10.0, 0.30), ("B", "b.mp4", 20.0, 0.31)]
+    _patch(monkeypatch, rows, speech=[("A", "a.mp4", 9.0, 12.0, 0.5)])
+    assert [m.video_id for m in service.search("x")] == ["A", "B"]     # A wins thanks to speech
