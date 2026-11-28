@@ -78,3 +78,10 @@ def test_speech_boosts_the_visual_hit_it_overlaps(monkeypatch):
     rows = [("A", "a.mp4", 10.0, 0.30), ("B", "b.mp4", 20.0, 0.31)]
     _patch(monkeypatch, rows, speech=[("A", "a.mp4", 9.0, 12.0, 0.5)])
     assert [m.video_id for m in service.search("x")] == ["A", "B"]     # A wins thanks to speech
+
+
+def test_transcript_query_matches_any_word_not_all():
+    # Regression: websearch_to_tsquery ANDs every word, so "where does he say deadlock" matched nothing
+    # when the speaker never said "say". The SQL must turn the ANDs into ORs.
+    assert "websearch_to_tsquery" not in retrieve.TRANSCRIPTS_SQL
+    assert "'|'" in retrieve.TRANSCRIPTS_SQL

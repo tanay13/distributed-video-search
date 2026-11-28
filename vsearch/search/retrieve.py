@@ -31,12 +31,16 @@ def keep_near_best(hits: list[tuple], margin: float) -> list[tuple]:
     return [h for h in hits if h[3] >= best - margin]
 
 
+# A natural-language question ("where does he say deadlock") has words the speaker never said ("say"), so
+# requiring every word (websearch_to_tsquery's AND) finds nothing. Match ANY content word instead:
+# plainto_tsquery drops stop-words and stems, we turn its ANDs into ORs, and ts_rank_cd then ranks pieces
+# that contain more of the words (close together) higher.
 TRANSCRIPTS_SQL = """
 SELECT v.video_id, v.filename, t.start_sec, t.end_sec,
        ts_rank_cd(t.search_vector, q) AS rank
 FROM transcripts t
 JOIN videos v ON v.video_id = t.video_id,
-     websearch_to_tsquery('english', %(text)s) AS q
+     (SELECT replace(plainto_tsquery('english', %(text)s)::text, '&', '|')::tsquery) AS tq(q)
 WHERE t.search_vector @@ q
 ORDER BY rank DESC
 LIMIT %(n)s
@@ -44,7 +48,7 @@ LIMIT %(n)s
 
 
 def transcripts(conn, text: str, n: int | None = None) -> list[tuple]:
-    """Transcript pieces matching the words in `text`, best first.
+    """Transcript pieces matching ANY content word in `text`, best first.
 
     Returns (video_id, filename, start_sec, end_sec, rank). Rank is Postgres' ts_rank_cd, so it is only
     comparable within one query (fusion normalizes it). A query with no usable words returns [].
