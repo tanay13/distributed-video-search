@@ -24,3 +24,11 @@ W_SPEECH = float(os.getenv("W_SPEECH", "0.2"))
 # --- timeline
 TIMELINE_JOIN_SEC = float(os.getenv("TIMELINE_JOIN_SEC", "0.5"))          # speech pieces this close across a segment boundary = one
 TIMELINE_VISUAL_GAP_SEC = float(os.getenv("TIMELINE_VISUAL_GAP_SEC", "10.0"))  # frames this close = one visual interval
+
+# --- query planner
+# Key comes from the environment (ANTHROPIC_API_KEY in .env), never from code.
+PLANNER_MODEL = os.getenv("PLANNER_MODEL", "claude-opus-5-5")     # any Claude model id; cheaper ones also work
+PLANNER_EFFORT = os.getenv("PLANNER_EFFORT", "low")               # planning is a small extraction task
+PLANNER_TIMEOUT_SEC = float(os.getenv("PLANNER_TIMEOUT_SEC", "15"))
+PLANNER_MAX_EVENTS = int(os.getenv("PLANNER_MAX_EVENTS", "4"))
+PLANNER_CACHE_SIZE = int(os.getenv("PLANNER_CACHE_SIZE", "256"))   # plans kept in memory, keyed by query hash
