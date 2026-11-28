@@ -11,3 +11,7 @@ MERGE_GAP_SEC = float(os.getenv("MERGE_GAP_SEC", "2.0"))      # hits this close 
 # A frame sampled at t stands for the video until the next sample: t .. t + 1/fps.
 # Reads the same FIXED_FPS env var indexing uses, without importing indexing code.
 FRAME_LEN_SEC = 1 / float(os.getenv("FIXED_FPS", "1"))
+
+# --- temporal reranker (D5)
+RERANK_LAMBDA = float(os.getenv("RERANK_LAMBDA", "0.01"))    # penalty per second of gap between events
+RERANK_PAD_SEC = float(os.getenv("RERANK_PAD_SEC", "1.0"))   # context added before the first and after the last event
