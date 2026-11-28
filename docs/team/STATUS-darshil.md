@@ -1,10 +1,10 @@
 # Status: Darshil (Search)
 
 _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-01_
 
 ## Current task
-- Transcript query fix (branch darshil/speech-query-fix). Next: query planner, then evaluation harness.
+- Query planner (branch darshil/query-planner). Next: wire planner + fusion + reranker into `service.search`, then the evaluation harness.
 - Still to do: pick the eval dataset and start eval/queries/darshil.jsonl
 
 ## Done
@@ -14,6 +14,8 @@ _Last updated: 2026-11-30_
   Checked on real Postgres (docker): found and fixed a bug where all query words had to match; now any word matches.
 - Timeline: migration `db/migrations/301_timeline.sql`, `search/timeline.py::build_timeline` (merge frames into visual
   intervals, join speech pieces cut by a segment boundary). Migration applied and build_timeline checked on real Postgres (idempotent, boundary pieces joined).
+- Query planner: `search/planner.py` (`plan_query`, `validate_plan`, `default_plan`). Claude call with a JSON schema, strict validation,
+  one-event fallback on any failure, in-memory cache by query hash. Tested with a fake client; no real API call made yet (needs ANTHROPIC_API_KEY).
 
 ## In progress
 -
