@@ -15,3 +15,8 @@ FRAME_LEN_SEC = 1 / float(os.getenv("FIXED_FPS", "1"))
 # --- temporal reranker (D5)
 RERANK_LAMBDA = float(os.getenv("RERANK_LAMBDA", "0.01"))    # penalty per second of gap between events
 RERANK_PAD_SEC = float(os.getenv("RERANK_PAD_SEC", "1.0"))   # context added before the first and after the last event
+
+# --- speech retrieval + fusion
+CANDIDATE_TRANSCRIPTS = int(os.getenv("CANDIDATE_TRANSCRIPTS", "50"))   # transcript pieces to fetch
+W_VISUAL = float(os.getenv("W_VISUAL", "0.8"))      # default modality weights for a plain query
+W_SPEECH = float(os.getenv("W_SPEECH", "0.2"))

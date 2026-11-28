@@ -29,3 +29,25 @@ def keep_near_best(hits: list[tuple], margin: float) -> list[tuple]:
         return []
     best = max(h[3] for h in hits)
     return [h for h in hits if h[3] >= best - margin]
+
+
+TRANSCRIPTS_SQL = """
+SELECT v.video_id, v.filename, t.start_sec, t.end_sec,
+       ts_rank_cd(t.search_vector, q) AS rank
+FROM transcripts t
+JOIN videos v ON v.video_id = t.video_id,
+     websearch_to_tsquery('english', %(text)s) AS q
+WHERE t.search_vector @@ q
+ORDER BY rank DESC
+LIMIT %(n)s
+"""
+
+
+def transcripts(conn, text: str, n: int | None = None) -> list[tuple]:
+    """Transcript pieces matching the words in `text`, best first.
+
+    Returns (video_id, filename, start_sec, end_sec, rank). Rank is Postgres' ts_rank_cd, so it is only
+    comparable within one query (fusion normalizes it). A query with no usable words returns [].
+    """
+    n = settings.CANDIDATE_TRANSCRIPTS if n is None else n
+    return conn.execute(TRANSCRIPTS_SQL, {"text": text, "n": n}).fetchall()
