@@ -4,11 +4,12 @@ _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three S
 _Last updated: 2026-11-28_
 
 ## Current task
-- D1 search package (branch darshil/search-core). Next: D5 reranker, D2 speech retrieval.
+- D5 PR (darshil/reranker). Next: D3 timeline, then D2 speech retrieval.
 - Still to do: pick the eval dataset and start eval/queries/darshil.jsonl
 
 ## Done
-- D1: `search/retrieve.py` (`frames`, `keep_near_best`), `service.search` now uses it, tests in `tests/search/` (10 pass, no DB/CLIP needed)
+- D1 search package: merged (PR #3)
+- D5: `search/rerank.py` (`chain_order`, `rerank`), 12 tests in `tests/search/test_rerank.py`
 
 ## In progress
 -
