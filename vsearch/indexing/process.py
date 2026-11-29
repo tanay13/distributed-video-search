@@ -7,7 +7,7 @@ from pathlib import Path
 from vsearch.common import storage
 from vsearch.common.contracts import FrameRow, SegmentResult, SegmentTask
 from vsearch.indexing import settings
-from vsearch.indexing.frames import extract_frames
+from vsearch.indexing.sampling import sample_frames
 from vsearch.models import embedder
 
 
@@ -16,7 +16,7 @@ def process_segment(task: SegmentTask) -> SegmentResult:
     url = storage.presigned_url(task.object_key)
     with tempfile.TemporaryDirectory() as tmp:
         t0 = time.time()
-        frames = extract_frames(url, task.start_sec, task.end_sec, Path(tmp), settings.FIXED_FPS)
+        frames, candidates = sample_frames(url, task.start_sec, task.end_sec, Path(tmp))
         t1 = time.time()
         if not frames:
             raise RuntimeError("ffmpeg produced no frames")
@@ -32,4 +32,6 @@ def process_segment(task: SegmentTask) -> SegmentResult:
 
     rows = [FrameRow(task.video_id, task.segment_id, t, vec) for (t, _), vec in zip(frames, vectors)]
     return SegmentResult(frames=rows, transcripts=[],
-                         stats={"frames": len(rows), "ffmpeg_s": round(t1 - t0, 2), "clip_s": round(t2 - t1, 2)})
+                         stats={"frames": len(rows), "candidates": candidates,
+                                "sampling": settings.SAMPLING_MODE, "ffmpeg_s": round(t1 - t0, 2), "clip_s": round(t2 - t1, 2)})
+
