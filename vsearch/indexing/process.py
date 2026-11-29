@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from vsearch.common import storage
+from vsearch import indexing
 from vsearch.common.contracts import FrameRow, SegmentResult, SegmentTask, TranscriptRow
 from vsearch.indexing import settings
 from vsearch.indexing.sampling import sample_frames
@@ -14,6 +15,7 @@ from vsearch.models import embedder
 
 def process_segment(task: SegmentTask) -> SegmentResult:
     """Raises on failure (the worker then marks the segment FAILED)."""
+    config = indexing.check_config(task.config_version)       # before any work: a mismatch fails fast
     url = storage.presigned_url(task.object_key)
     with tempfile.TemporaryDirectory() as tmp:
         t0 = time.time()
@@ -38,7 +40,7 @@ def process_segment(task: SegmentTask) -> SegmentResult:
     rows = [FrameRow(task.video_id, task.segment_id, t, vec) for (t, _), vec in zip(frames, vectors)]
     transcripts = [TranscriptRow(task.video_id, task.segment_id, s, e, text) for s, e, text in pieces]
     return SegmentResult(frames=rows, transcripts=transcripts,
-                         stats={"frames": len(rows), "candidates": candidates, "sampling": settings.SAMPLING_MODE,
+                         stats={"config_version": config, "frames": len(rows), "candidates": candidates, "sampling": settings.SAMPLING_MODE,
                                 "transcripts": len(transcripts), "ffmpeg_s": round(t1 - t0, 2),
                                 "clip_s": round(t2 - t1, 2), "whisper_s": round(t3 - t2, 2)})
 

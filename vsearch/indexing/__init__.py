@@ -15,3 +15,13 @@ def config_version() -> str:
         sampling = f"fps={settings.FIXED_FPS:g}"
     whisper = settings.WHISPER_MODEL if settings.TRANSCRIBE else "off"
     return f"clip={CLIP_MODEL}/{CLIP_PRETRAINED};{sampling};pad={pad};whisper={whisper}"
+
+
+def check_config(task_config_version: str) -> str:
+    """The config this process indexes with. Raises if the video was ingested with different settings
+    (e.g. .env changed between ingest and worker): one video must not mix frames from two configs."""
+    mine = config_version()
+    if task_config_version and task_config_version != mine:
+        raise RuntimeError(f"config mismatch: video was ingested with {task_config_version!r} but this worker "
+                           f"indexes with {mine!r}. Fix the worker's settings, or re-ingest the video.")
+    return mine
