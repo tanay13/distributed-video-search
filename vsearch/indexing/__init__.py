@@ -13,4 +13,5 @@ def config_version() -> str:
                     f"max={s.MAX_GAP:g},cut={s.SCENE_CUT:g})")
     else:
         sampling = f"fps={settings.FIXED_FPS:g}"
-    return f"clip={CLIP_MODEL}/{CLIP_PRETRAINED};{sampling};pad={pad}"
+    whisper = settings.WHISPER_MODEL if settings.TRANSCRIBE else "off"
+    return f"clip={CLIP_MODEL}/{CLIP_PRETRAINED};{sampling};pad={pad};whisper={whisper}"

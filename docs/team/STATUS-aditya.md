@@ -4,10 +4,22 @@ _Only Aditya (and Aditya's Claude) edits this file. Everyone reads all three STA
 _Last updated: 2026-11-29_
 
 ## Current task
-- A2 adaptive sampling: PR open (branch `aditya/adaptive-sampling`). Next: A3 Whisper transcripts.
+- A3 Whisper transcripts: branch `aditya/whisper`, built on top of `aditya/adaptive-sampling` (A2 PR must merge first).
+- Next: A5 config_version in rows, then A4 scenes (Darshil's D6 waits on A4).
 
 ## Done
-- A2 (branch `aditya/adaptive-sampling`):
+- A3 (branch `aditya/whisper`):
+  - `indexing/transcribe.py`: ffprobe (audio? duration), ffmpeg -> 16 kHz mono wav, faster-whisper (`WHISPER_MODEL=small`,
+    cuda/float16 or cpu/int8, temperature 0, VAD, word timestamps). Global timestamps. No audio track -> [].
+  - Overlap rule per WORD (midpoint in the segment's core), with the core boundary placed at the quietest 50 ms of the
+    overlap's middle half, on the global time grid, so both neighbours pick the same point. A fixed boundary
+    (start + overlap/2) lost or doubled words, because each segment's whisper times a word slightly differently.
+  - Samples are passed to whisper as a numpy array: faster-whisper's own PyAV decoding crashes with the installed `av`.
+  - `persist.save_segment`: delete + insert the segment's transcripts (no commit). `config_version()` adds `whisper=small|off`.
+  - Settings: `TRANSCRIBE`, `WHISPER_MODEL/DEVICE/COMPUTE/LANGUAGE/VAD`; reads `SEGMENT_OVERLAP_SEC` (pipeline's env var).
+  - Tests: `tests/indexing/test_transcribe.py`. Real model opt-in (`RUN_WHISPER_TESTS=1`, macOS `say`): speech across a
+    segment boundary, every word exactly once, 8/8 runs. Not yet checked end to end on Postgres (docker wasn't running).
+- A2 (branch `aditya/adaptive-sampling`, PR not opened yet):
   - `indexing/sampling.py`: `select_frames` (README §4.2 rule as a pure function over (timestamp, diff)),
     `frame_diffs` (64x36 grayscale mean abs diff), `sample_frames` (applies `SAMPLING_MODE`).
   - `SAMPLING_MODE=fixed|adaptive` (default fixed, so nothing changes until we switch). Adaptive decodes candidates
@@ -37,9 +49,13 @@ _Last updated: 2026-11-29_
 ## Contract changes I'm proposing
 <!-- Link the [contract] PR, and say what changes for whom. -->
 - Small `[contract]` PR later: add `PAD_TO_SQUARE`, `EMBED_BATCH`, `SAMPLING_MODE`, `ANALYSIS_FPS`, `THRESHOLD`,
-  `MIN_GAP`, `MAX_GAP`, `SCENE_CUT` to the indexing section of `.env.example` (code has defaults; nothing breaks without it).
+  `MIN_GAP`, `MAX_GAP`, `SCENE_CUT`, `TRANSCRIBE`, `WHISPER_*` to the indexing section of `.env.example` (code has defaults).
+- Maybe: put the overlap in `SegmentTask` so indexing doesn't read the pipeline's `SEGMENT_OVERLAP_SEC` env var.
 
 ## Notes for teammates
+- darshil: transcripts are now written (after A3 merges). A sentence crossing a segment boundary arrives as two pieces
+  (one per segment, touching in time); `build_timeline` joining them is what makes it one interval.
+- tanay: the worker now loads faster-whisper (`small`, ~460 MB download on first run). `TRANSCRIBE=false` skips it.
 - Padding is on by default, so frames indexed after A1 get different embeddings than v1 (`config_version` ends in
   `pad=square`). Re-index your test videos after pulling, or set `PAD_TO_SQUARE=false` to keep v1 behaviour.
   Text embeddings (search) are unchanged.
