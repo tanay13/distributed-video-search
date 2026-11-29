@@ -154,6 +154,7 @@ class SegmentResult:               # everything indexing produced for one segmen
     frames: list[FrameRow]
     transcripts: list[TranscriptRow]
     stats: dict                    # e.g. {"frames": 30, "ffmpeg_s": 0.1, "clip_s": 0.5, "whisper_s": 2.0}
+    scene_cuts: list[float] = field(default_factory=list)   # cuts this segment owns, global sec (A4)
 
 @dataclass
 class Moment:                      # one search result (README §5.1)
