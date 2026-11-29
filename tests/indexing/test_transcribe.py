@@ -100,7 +100,7 @@ def test_save_segment_replaces_this_segments_transcripts(fake_conn):
     rows = [TranscriptRow("vid", 1, 29.4, 31.0, "when locks")]
     persist.save_segment(conn, TASK, SegmentResult(frames=[], transcripts=rows, stats={"config_version": "used"}))
     ops = [(kind, verb) for kind, verb, _ in conn.log]
-    assert ops == [("executemany", "INSERT"), ("execute", "DELETE"), ("executemany", "INSERT")]
+    assert ops[:3] == [("executemany", "INSERT"), ("execute", "DELETE"), ("executemany", "INSERT")]
     assert conn.log[1][2] == ("vid", 1)
     assert conn.log[2][2] == [("vid", 1, 29.4, 31.0, "when locks", "used")]
 
@@ -108,7 +108,8 @@ def test_save_segment_replaces_this_segments_transcripts(fake_conn):
 def test_save_segment_without_speech_still_clears_old_rows(fake_conn):
     conn = fake_conn
     persist.save_segment(conn, TASK, SegmentResult(frames=[], transcripts=[], stats={}))
-    assert [verb for _, verb, _ in conn.log] == ["INSERT", "DELETE"]      # frames (none) + delete, no insert
+    assert [verb for _, verb, _ in conn.log][:2] == ["INSERT", "DELETE"]  # frames (none) + delete, no insert
+    assert ("executemany", "INSERT") not in [(k, v) for k, v, _ in conn.log[1:]]
 
 
 # ------------------------------------------------------------------ ffmpeg / ffprobe on generated videos

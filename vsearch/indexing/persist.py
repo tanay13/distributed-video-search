@@ -20,6 +20,11 @@ VALUES (%s, %s, %s, %s, %s, %s)
 """
 
 
+# Scene cuts this segment owns (A4); replaced as a whole like transcripts. finalize_video merges them.
+DELETE_CUTS_SQL = "DELETE FROM scene_cuts WHERE video_id = %s AND segment_id = %s"
+INSERT_CUT_SQL = "INSERT INTO scene_cuts (video_id, segment_id, cut_sec) VALUES (%s, %s, %s)"
+
+
 def save_segment(conn, task: SegmentTask, result: SegmentResult) -> None:
     # The config the rows were actually made with (process_segment puts it in stats); the task's as fallback.
     config = result.stats.get("config_version") or task.config_version or None
@@ -30,3 +35,6 @@ def save_segment(conn, task: SegmentTask, result: SegmentResult) -> None:
         if result.transcripts:
             cur.executemany(INSERT_TRANSCRIPT_SQL, [
                 (t.video_id, t.segment_id, t.start_sec, t.end_sec, t.text, config) for t in result.transcripts])
+        cur.execute(DELETE_CUTS_SQL, (task.video_id, task.segment_id))
+        if result.scene_cuts:
+            cur.executemany(INSERT_CUT_SQL, [(task.video_id, task.segment_id, c) for c in result.scene_cuts])

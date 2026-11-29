@@ -14,7 +14,8 @@ def config_version() -> str:
     else:
         sampling = f"fps={settings.FIXED_FPS:g}"
     whisper = settings.WHISPER_MODEL if settings.TRANSCRIBE else "off"
-    return f"clip={CLIP_MODEL}/{CLIP_PRETRAINED};{sampling};pad={pad};whisper={whisper}"
+    scenes = f"content({settings.SCENE_THRESHOLD:g},{settings.MIN_SCENE_SEC:g})" if settings.SCENES else "off"
+    return f"clip={CLIP_MODEL}/{CLIP_PRETRAINED};{sampling};pad={pad};whisper={whisper};scenes={scenes}"
 
 
 def check_config(task_config_version: str) -> str:

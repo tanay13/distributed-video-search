@@ -35,3 +35,9 @@ WHISPER_VAD = os.getenv("WHISPER_VAD", "true").lower() in ("1", "true", "yes")  
 # Overlap between neighbouring segments. Owned by the pipeline (same env var as pipeline/settings.py); read
 # here directly so indexing doesn't import pipeline code. Used to give each word to exactly one segment.
 SEGMENT_OVERLAP_SEC = float(os.getenv("SEGMENT_OVERLAP_SEC", "2"))
+
+# Scenes (A4): PySceneDetect ContentDetector per segment, merged across segments by finalize_video.
+SCENES = os.getenv("SCENES", "true").lower() in ("1", "true", "yes")
+SCENE_THRESHOLD = float(os.getenv("SCENE_THRESHOLD", "27"))     # ContentDetector default; lower = more cuts
+MIN_SCENE_SEC = float(os.getenv("MIN_SCENE_SEC", "1.0"))        # no scene shorter than this
+SCENE_TIMEOUT_SEC = float(os.getenv("SCENE_TIMEOUT_SEC", "300"))  # per segment (detection runs in a child process)
