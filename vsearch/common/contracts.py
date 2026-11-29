@@ -15,7 +15,7 @@ owner's module (signatures frozen, bodies belong to the owner):
 
 All timestamps are GLOBAL video seconds, never segment-relative.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -56,6 +56,9 @@ class SegmentResult:
     frames: list[FrameRow]
     transcripts: list[TranscriptRow]
     stats: dict               # e.g. {"frames": 30, "ffmpeg_s": 0.1, "clip_s": 0.5, "whisper_s": 2.0}
+    # Scene cuts this segment owns, in global seconds (A4). indexing.finalize_video merges them across
+    # segments into scenes. Default empty, so code that builds a SegmentResult without it keeps working.
+    scene_cuts: list[float] = field(default_factory=list)
 
 
 @dataclass
