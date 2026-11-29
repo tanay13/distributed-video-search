@@ -24,3 +24,14 @@ THRESHOLD = float(os.getenv("THRESHOLD", "0.10"))         # accumulated mean pix
 MIN_GAP = float(os.getenv("MIN_GAP", "0.25"))             # seconds; never keep two frames closer than this
 MAX_GAP = float(os.getenv("MAX_GAP", "20"))               # seconds; keep at least one frame this often
 SCENE_CUT = float(os.getenv("SCENE_CUT", "0.25"))         # single-step change that counts as a hard cut
+
+# Speech (A3): faster-whisper on each segment's audio. TRANSCRIBE=false skips it (vision-only, faster dev runs).
+TRANSCRIBE = os.getenv("TRANSCRIBE", "true").lower() in ("1", "true", "yes")
+WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
+WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "auto")        # auto = cuda if available, else cpu
+WHISPER_COMPUTE = os.getenv("WHISPER_COMPUTE", "auto")      # auto = float16 on cuda, int8 on cpu
+WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE") or None    # e.g. "en"; unset = detect per segment
+WHISPER_VAD = os.getenv("WHISPER_VAD", "true").lower() in ("1", "true", "yes")   # skip silence (fewer hallucinations)
+# Overlap between neighbouring segments. Owned by the pipeline (same env var as pipeline/settings.py); read
+# here directly so indexing doesn't import pipeline code. Used to give each word to exactly one segment.
+SEGMENT_OVERLAP_SEC = float(os.getenv("SEGMENT_OVERLAP_SEC", "2"))
