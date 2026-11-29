@@ -9,7 +9,8 @@ from vsearch import indexing
 from vsearch.common.contracts import FrameRow, SegmentResult, SegmentTask, TranscriptRow
 from vsearch.indexing import settings
 from vsearch.indexing.sampling import sample_frames
-from vsearch.indexing.transcribe import transcribe_segment
+from vsearch.indexing.scenes import segment_cuts
+from vsearch.indexing.transcribe import probe, transcribe_segment
 from vsearch.models import embedder
 
 
@@ -37,10 +38,14 @@ def process_segment(task: SegmentTask) -> SegmentResult:
                   if settings.TRANSCRIBE else [])
         t3 = time.time()
 
+    cuts = segment_cuts(url, task.start_sec, task.end_sec, probe(url)[1]) if settings.SCENES else []
+    t4 = time.time()
+
     rows = [FrameRow(task.video_id, task.segment_id, t, vec) for (t, _), vec in zip(frames, vectors)]
     transcripts = [TranscriptRow(task.video_id, task.segment_id, s, e, text) for s, e, text in pieces]
-    return SegmentResult(frames=rows, transcripts=transcripts,
+    return SegmentResult(frames=rows, transcripts=transcripts, scene_cuts=cuts,
                          stats={"config_version": config, "frames": len(rows), "candidates": candidates, "sampling": settings.SAMPLING_MODE,
                                 "transcripts": len(transcripts), "ffmpeg_s": round(t1 - t0, 2),
-                                "clip_s": round(t2 - t1, 2), "whisper_s": round(t3 - t2, 2)})
+                                "clip_s": round(t2 - t1, 2), "whisper_s": round(t3 - t2, 2),
+                                "scene_cuts": len(cuts), "scenes_s": round(t4 - t3, 2)})
 

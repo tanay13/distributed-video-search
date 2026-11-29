@@ -4,10 +4,24 @@ _Only Aditya (and Aditya's Claude) edits this file. Everyone reads all three STA
 _Last updated: 2026-11-29_
 
 ## Current task
-- A5 config_version in rows: PR open (branch `aditya/config-version`).
-- Next: A4 scenes (Darshil's D6 waits on A4).
+- A4 scenes: branch `aditya/scenes`, built on `aditya/config-version` (A5) + `aditya/contract-scene-cuts`.
+  Merge order: `[contract]` PR, then A5, then A4.
+- Next: labelled queries (`eval/queries/aditya.jsonl`), `docs/areas/indexing.md`; A6 after Darshil's D7.
 
 ## Done
+- A4 (branch `aditya/scenes`):
+  - `indexing/scenes.py`: PySceneDetect ContentDetector (`SCENE_THRESHOLD=27`) per segment, run in a child process so
+    the worker never imports OpenCV (its bundled ffmpeg clashes with PyAV's on macOS). Each cut is owned by the
+    segment whose core contains it. `merge_cuts` applies `MIN_SCENE_SEC=1` once per video.
+  - Migration `201_scenes.sql`: `frames.scene_id`, `scene_cuts(video_id, segment_id, cut_sec)`,
+    `scenes(video_id, scene_id, start_sec, end_sec, frame_count, embedding, config_version)` + HNSW (cosine).
+  - `finalize_video`: merge cuts -> intervals over [0, duration], set `frames.scene_id`, rebuild `scenes` with
+    `l2_normalize(avg(embedding))`. Scenes without frames are skipped. Idempotent (delete + insert).
+  - `config_version()` adds `scenes=content(27,1)|off`. Settings: `SCENES`, `SCENE_THRESHOLD`, `MIN_SCENE_SEC`.
+  - Tests: `tests/indexing/test_scenes.py` (+ `RUN_DB_TESTS=1`: finalize twice on Postgres, rolled back).
+  - Checked on Postgres with a 3-min video of 12 shots with known cuts (5 inside segment overlaps): 11/11 cuts found,
+    max error 0.08 s, each overlap cut stored once, 192/192 frames in the right scene, finalize twice = same rows,
+    HNSW index used for scene search.
 - A5 (branch `aditya/config-version`):
   - Migration `202_config_version.sql`: nullable `config_version` on `frames` and `transcripts` (+ index), existing rows
     filled from `videos.config_version`. Applied and re-run on local Postgres: idempotent.
@@ -64,8 +78,14 @@ _Last updated: 2026-11-29_
 - Small `[contract]` PR later: add `PAD_TO_SQUARE`, `EMBED_BATCH`, `SAMPLING_MODE`, `ANALYSIS_FPS`, `THRESHOLD`,
   `MIN_GAP`, `MAX_GAP`, `SCENE_CUT`, `TRANSCRIBE`, `WHISPER_*` to the indexing section of `.env.example` (code has defaults).
 - Maybe: put the overlap in `SegmentTask` so indexing doesn't read the pipeline's `SEGMENT_OVERLAP_SEC` env var.
+- `[contract] SegmentResult.scene_cuts` (branch `aditya/contract-scene-cuts`): new field `scene_cuts: list[float]`
+  (default empty), cuts each segment owns. Nothing changes for tanay/darshil; needed by A4.
 
 ## Notes for teammates
+- darshil: scenes are ready for D6 once A4 merges: `scenes(video_id, scene_id, start_sec, end_sec, frame_count,
+  embedding)` with an HNSW cosine index (`embedding <=> q`), and `frames.scene_id` points into it.
+- Known (from v1): frames in a segment overlap are stored twice (once per segment), so they count twice in a
+  scene's mean embedding / frame_count. Harmless for now; I may dedupe overlap frames later.
 - tanay: after A5, a worker whose indexing settings (`.env`) differ from the ones a video was ingested with marks that
   segment FAILED with "config mismatch: ...". Start ingest and workers with the same indexing env vars.
 - Experiment B tip: to compare settings, ingest the same file once per setting (each ingest = own video_id + config).
