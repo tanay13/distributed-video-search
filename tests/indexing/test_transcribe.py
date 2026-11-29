@@ -92,49 +92,21 @@ def test_zero_length_word_gets_min_duration():
 
 # ------------------------------------------------------------------ persistence (fake connection)
 
-class FakeCursor:
-    def __init__(self, log):
-        self.log = log
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def execute(self, sql, params):
-        self.log.append(("execute", sql.split()[0], params))
-
-    def executemany(self, sql, rows):
-        self.log.append(("executemany", sql.split()[0], list(rows)))
-
-
-class FakeConn:
-    def __init__(self):
-        self.log = []
-
-    def cursor(self):
-        return FakeCursor(self.log)
-
-    def commit(self):
-        raise AssertionError("save_segment must not commit")
-
-
 TASK = SegmentTask("vid", 1, 28.0, 58.0, "raw/vid/original.mp4", 0, "cfg")
 
 
-def test_save_segment_replaces_this_segments_transcripts():
-    conn = FakeConn()
+def test_save_segment_replaces_this_segments_transcripts(fake_conn):
+    conn = fake_conn
     rows = [TranscriptRow("vid", 1, 29.4, 31.0, "when locks")]
-    persist.save_segment(conn, TASK, SegmentResult(frames=[], transcripts=rows, stats={}))
+    persist.save_segment(conn, TASK, SegmentResult(frames=[], transcripts=rows, stats={"config_version": "used"}))
     ops = [(kind, verb) for kind, verb, _ in conn.log]
     assert ops == [("executemany", "INSERT"), ("execute", "DELETE"), ("executemany", "INSERT")]
     assert conn.log[1][2] == ("vid", 1)
-    assert conn.log[2][2] == [("vid", 1, 29.4, 31.0, "when locks")]
+    assert conn.log[2][2] == [("vid", 1, 29.4, 31.0, "when locks", "used")]
 
 
-def test_save_segment_without_speech_still_clears_old_rows():
-    conn = FakeConn()
+def test_save_segment_without_speech_still_clears_old_rows(fake_conn):
+    conn = fake_conn
     persist.save_segment(conn, TASK, SegmentResult(frames=[], transcripts=[], stats={}))
     assert [verb for _, verb, _ in conn.log] == ["INSERT", "DELETE"]      # frames (none) + delete, no insert
 

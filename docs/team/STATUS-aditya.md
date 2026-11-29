@@ -4,10 +4,19 @@ _Only Aditya (and Aditya's Claude) edits this file. Everyone reads all three STA
 _Last updated: 2026-11-29_
 
 ## Current task
-- A3 Whisper transcripts: branch `aditya/whisper`, built on top of `aditya/adaptive-sampling` (A2 PR must merge first).
-- Next: A5 config_version in rows, then A4 scenes (Darshil's D6 waits on A4).
+- A5 config_version in rows: PR open (branch `aditya/config-version`).
+- Next: A4 scenes (Darshil's D6 waits on A4).
 
 ## Done
+- A5 (branch `aditya/config-version`):
+  - Migration `202_config_version.sql`: nullable `config_version` on `frames` and `transcripts` (+ index), existing rows
+    filled from `videos.config_version`. Applied and re-run on local Postgres: idempotent.
+  - `save_segment` writes the config the worker actually used (`result.stats["config_version"]`).
+  - `indexing.check_config`: `process_segment` raises if the worker's settings differ from the video's (set at ingest),
+    so one video never mixes configs. Empty task config (old videos) is accepted.
+  - Checked on Postgres: same lecture ingested twice (fixed: 69 frames, adaptive: 65 frames), each row labelled with its
+    own video's config; a fixed-mode worker refuses the adaptive video with a clear message.
+- A2 + A3 merged (PRs #10, #11).
 - A3 (branch `aditya/whisper`):
   - `indexing/transcribe.py`: ffprobe (audio? duration), ffmpeg -> 16 kHz mono wav, faster-whisper (`WHISPER_MODEL=small`,
     cuda/float16 or cpu/int8, temperature 0, VAD, word timestamps). Global timestamps. No audio track -> [].
@@ -18,8 +27,12 @@ _Last updated: 2026-11-29_
   - `persist.save_segment`: delete + insert the segment's transcripts (no commit). `config_version()` adds `whisper=small|off`.
   - Settings: `TRANSCRIBE`, `WHISPER_MODEL/DEVICE/COMPUTE/LANGUAGE/VAD`; reads `SEGMENT_OVERLAP_SEC` (pipeline's env var).
   - Tests: `tests/indexing/test_transcribe.py`. Real model opt-in (`RUN_WHISPER_TESTS=1`, macOS `say`): speech across a
-    segment boundary, every word exactly once, 8/8 runs. Not yet checked end to end on Postgres (docker wasn't running).
-- A2 (branch `aditya/adaptive-sampling`, PR not opened yet):
+    segment boundary, every word exactly once, 8/8 runs.
+  - End to end on Postgres (2026-11-29): a 69 s spoken lecture (macOS `say`, 3 segments) through ingest -> worker.
+    All 176 script words stored exactly once with global times; both boundary-crossing sentences split at a pause and
+    joined again by `build_timeline`; `websearch_to_tsquery` finds "deadlock", "lock ordering", "page fault",
+    "circular wait"; re-indexing a segment gives identical rows.
+- A2 (branch `aditya/adaptive-sampling`):
   - `indexing/sampling.py`: `select_frames` (README §4.2 rule as a pure function over (timestamp, diff)),
     `frame_diffs` (64x36 grayscale mean abs diff), `sample_frames` (applies `SAMPLING_MODE`).
   - `SAMPLING_MODE=fixed|adaptive` (default fixed, so nothing changes until we switch). Adaptive decodes candidates
@@ -53,6 +66,14 @@ _Last updated: 2026-11-29_
 - Maybe: put the overlap in `SegmentTask` so indexing doesn't read the pipeline's `SEGMENT_OVERLAP_SEC` env var.
 
 ## Notes for teammates
+- tanay: after A5, a worker whose indexing settings (`.env`) differ from the ones a video was ingested with marks that
+  segment FAILED with "config mismatch: ...". Start ingest and workers with the same indexing env vars.
+- Experiment B tip: to compare settings, ingest the same file once per setting (each ingest = own video_id + config).
+- darshil (observation, not urgent): on a video whose picture says nothing about the query (my test lecture is a
+  moving test pattern), all 50 frames score within SCORE_MARGIN of each other (CLIP 0.125..0.138), so
+  `keep_near_best` keeps them all and `group_hits` merges them into one moment = the whole video, even though the
+  speech match is at 35-51 s. Real lectures (slides) will have more visual spread, but a speech-heavy query may want
+  the speech span to decide the moment's bounds.
 - darshil: transcripts are now written (after A3 merges). A sentence crossing a segment boundary arrives as two pieces
   (one per segment, touching in time); `build_timeline` joining them is what makes it one interval.
 - tanay: the worker now loads faster-whisper (`small`, ~460 MB download on first run). `TRANSCRIBE=false` skips it.
