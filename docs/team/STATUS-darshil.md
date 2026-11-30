@@ -1,11 +1,12 @@
 # Status: Darshil (Search)
 
 _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-01_
 
 ## Current task
-- Lectures indexed (3 MIT OCW lectures, Whisper on). Next: draft hand-labelled queries (with plans) from real transcripts, then Experiment C.
-- Still to do: start eval/queries/darshil.jsonl (aditya is waiting on the dataset for his queries)
+- Labelled queries drafted (branch darshil/labelled-queries): 12 lecture queries in `eval/queries/darshil.jsonl` (4 simple, 4 compositional,
+  4 temporal) with DRAFT time ranges that still need checking against the video; 80 Charades two-step / simultaneous queries generated locally.
+  Next: confirm the lecture times, add a single-event-with-speech arm and a video-given option to the harness, run Experiment C.
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)
@@ -36,6 +37,10 @@ _Last updated: 2026-11-30_
 - Lectures: `python -m eval.lectures` downloads 3 MIT OpenCourseWare lectures (6.006 Spring 2020 L1+L2, 6.172 Fall 2018 L1; 2.6 h, 366 MB)
   from the Internet Archive, CC BY-NC-SA, checked against the archive's size + SHA-1. Attribution is written to `eval/data/lectures/ATTRIBUTION.txt`
   and must be cited in the report. Whisper small on CPU took 7-15 s per 30 s segment (0.25-0.5x real time).
+- Labelled queries: `eval/queries/darshil.jsonl` = 12 lecture queries (speech-based, each with a hand-written plan so no API key is needed). Times come
+  from Whisper piece boundaries and are drafts until checked by watching. `python -m eval.charades_levels` builds 40 temporal ("A and then B",
+  truth = start of A to end of B) and 40 compositional ("A while B", truth = overlap) queries for the Charades clips from Charades' own timed action
+  annotations, one pair per video, fixed seed; output is git-ignored (licence).
 
 ## In progress
 -
