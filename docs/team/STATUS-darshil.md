@@ -61,6 +61,9 @@ _Last updated: 2026-12-05_
   Caveats: lecture n is 4 per level (1 temporal query in the test split), lecture queries paraphrase transcript words, Charades truth comes from Charades' action labels.
 - Docs: `docs/areas/search.md` (contracts, how a query is answered, settings, tables, evaluation, Experiment C findings, known limits).
 
+- matplotlib: not a project dependency. Plots: `uv run --with matplotlib python -m eval.experiment_c ...` (no pyproject/uv.lock change; adding it to
+  the lock with my uv rewrote torch's platform markers, so I did not send a [contract] PR).
+
 ## In progress
 -
 

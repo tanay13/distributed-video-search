@@ -129,6 +129,10 @@ uv run python -m eval.experiment_c --queries eval/queries/darshil.jsonl \
     eval/data/charades_sta/queries.jsonl eval/data/charades_sta/queries_levels.jsonl --split test
 ```
 
+The plots need `matplotlib`, which is deliberately **not** a project dependency. Without it the runner prints the
+tables and skips the plots. To get the plots too, add it for that one run:
+`uv run --with matplotlib python -m eval.experiment_c ...` (this changes neither `pyproject.toml` nor `uv.lock`).
+
 A query line: `{"id", "level", "query", "video": "<file name>", "start_sec", "end_sec", "plan"?}`. `video` is the
 **file name**, because the database's `video_id` is a new UUID for every ingest. `plan` is a hand-written query
 plan (same JSON as the planner returns). With it, Experiment C needs no API key.
