@@ -21,6 +21,42 @@ def frames(conn, query_vec, n: int | None = None) -> list[tuple]:
     return conn.execute(FRAMES_SQL, {"q": query_vec, "n": n}).fetchall()
 
 
+# Coarse-to-fine: first find the scenes whose average picture is closest to the query (few rows, so it is cheap),
+# then compare the query with only the frames inside those scenes. Same output shape as frames().
+SCENE_FRAMES_SQL = """
+WITH top_scenes AS (
+    SELECT video_id, scene_id
+    FROM scenes
+    ORDER BY embedding <=> %(q)s
+    LIMIT %(scenes)s
+)
+SELECT v.video_id, v.filename, f.timestamp_sec,
+       1 - (f.embedding <=> %(q)s) AS score
+FROM top_scenes t
+JOIN frames f ON f.video_id = t.video_id AND f.scene_id = t.scene_id
+JOIN videos v ON v.video_id = f.video_id
+ORDER BY f.embedding <=> %(q)s
+LIMIT %(n)s
+"""
+
+
+def frames_in_top_scenes(conn, query_vec, n: int | None = None, scenes: int | None = None) -> list[tuple]:
+    """The n best frames among the `scenes` best scenes, best first. Empty if no scenes are indexed
+    (SCENES=false, or the video is not finalized yet): the caller then falls back to frames()."""
+    n = settings.CANDIDATE_FRAMES if n is None else n
+    scenes = settings.CANDIDATE_SCENES if scenes is None else scenes
+    return conn.execute(SCENE_FRAMES_SQL, {"q": query_vec, "n": n, "scenes": scenes}).fetchall()
+
+
+def visual_candidates(conn, query_vec) -> list[tuple]:
+    """Frame candidates for one event: coarse-to-fine when enabled and scenes exist, else every frame."""
+    if settings.COARSE_TO_FINE:
+        hits = frames_in_top_scenes(conn, query_vec)
+        if hits:
+            return hits
+    return frames(conn, query_vec)
+
+
 def keep_near_best(hits: list[tuple], margin: float) -> list[tuple]:
     """Drop weak hits. CLIP scores are relative, so "weak" means "much worse than the best match",
     not "below some fixed number". Without this, weak frames next to a real match stretch the range.
