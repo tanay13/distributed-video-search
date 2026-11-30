@@ -1,28 +1,30 @@
 # Status: Tanay (Infrastructure + pipeline)
 
 _Only Tanay (and Tanay's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-11-27_
+_Last updated: 2026-11-30_
 
 ## Current task
-- T0 Phase 0 split: code done, PR `[contract] Phase 0: split into owned packages` open for review (branch `tanay/phase0-split`)
-- Next: T1 crash recovery + retries
+- T1 crash recovery + retries: PR open (branch `tanay/crash-recovery`).
+- Next, in this order: T5 FastAPI, T6 containers, T2 RabbitMQ, T3 Redis, T4 protobuf, T7 k8s manifests, T8 experiments.
+  Also `eval/queries/tanay.jsonl` and the report section.
 
 ## Done
-- v1 local prototype: `vsearch/` ingest -> worker (Postgres SKIP LOCKED queue, ffmpeg 1 fps, CLIP ViT-B/32) -> search.
-  Verified on a 3-min Big Buck Bunny clip (bird / butterfly / squirrel / apple found at the right timestamps).
-- Team system: `OWNERS`, `CLAUDE.md`, `docs/WORK_PLAN.md`, these STATUS files, `.claude/` ownership hook.
-- T0 Phase 0 (2026-11-27):
-  - Layout from WORK_PLAN §2: `common/` (config, db, storage, log, contracts), `pipeline/` (ingest, worker,
-    queue/postgres, hooks, settings, check), `models/embedder.py`, `indexing/` (frames, process, persist,
-    finalize stub, settings, `config_version()`), `search/` (service, grouping, `__main__`, timeline stub, settings).
-  - `scripts/migrate.py` + `schema_migrations`; migration `100_videos_config_version.sql` (`videos.config_version`).
-  - All planned deps added to `pyproject.toml` (pytest + grpcio-tools as dev deps). `.env.example` split by area.
-  - Tests: `tests/{pipeline,search,indexing}/`, 10 passing.
-  - Regression: search output identical to v1 on the indexed bunny clip; re-indexing it with the new
-    pipeline gives the same 192 frame rows with bit-identical embeddings.
+- v1 local prototype (ingest -> worker -> search on Postgres + MinIO).
+- Team system: `OWNERS`, `CLAUDE.md`, `docs/WORK_PLAN.md`, STATUS files, `.claude/` ownership hook.
+- T0 Phase 0 split (PR #2, merged 2026-11-28).
+- T1 crash recovery + retries (branch `tanay/crash-recovery`):
+  - Lease: a segment `PROCESSING` longer than `LEASE_SEC` (300) is claimed again; `FAILED` is retried until
+    `MAX_ATTEMPTS` (3), then the segment and its video stay `FAILED`.
+  - Fencing: `finish_segment` / `mark_failed` lock the segment row and check `worker_id` + `attempt` first, so a slow
+    worker whose lease expired can't overwrite the new owner's work.
+  - Idle workers wait (`POLL_SEC`) while other segments are in flight; `EXIT_WHEN_IDLE=false` for k8s.
+  - `kill -9` check: 4-segment video, worker killed holding segment 1, a second worker finished it; frames (96,
+    bit-identical embeddings), scene cuts, scenes and timeline identical to a clean run.
+  - `tests/pipeline/conftest.py`: pipeline tests import on a fresh clone without `.env` (aditya's note).
+  - `docs/areas/pipeline.md` started.
 
 ## In progress
-- Phase 0 PR review/merge
+-
 
 ## Blocked / waiting on
 -
@@ -30,19 +32,17 @@ _Last updated: 2026-11-27_
 ## Requests to others
 <!-- One line each, e.g.  "- [ ] → aditya: transcripts for silent videos should return []  (needed for D2)".
      The person it's addressed to ticks it off by mentioning it in THEIR status file, not by editing this one. -->
-- [ ] → aditya, darshil: review the Phase 0 PR, then `git pull` and run `uv sync && uv run python scripts/migrate.py`
+- [ ] → aditya or darshil: review the T1 PR (`tanay/crash-recovery`).
 
 ## Contract changes I'm proposing
 <!-- Link the [contract] PR, and say what changes for whom. -->
-- Phase 0 PR (this branch). What changes for you:
-  - Commands: `python -m vsearch.pipeline.ingest`, `python -m vsearch.pipeline.worker`, `python -m vsearch.search "..."`.
-  - Worker `--keep-frames` flag is now the env var `KEEP_FRAMES=1` (indexing setting).
-  - `Moment` follows the contract (`video_id, filename, start_sec, end_sec, score, clip_url`); the v1 `hits` count is gone.
-  - New column `videos.config_version` (run `scripts/migrate.py`).
+- Small `[contract]` PR later: add `LEASE_SEC`, `MAX_ATTEMPTS`, `POLL_SEC`, `EXIT_WHEN_IDLE` to the pipeline section of
+  `.env.example` (the code has defaults, so nothing breaks without it).
 
 ## Notes for teammates
-- aditya: `vsearch/models/__init__.py` holds the CLIP model id so `config_version()` doesn't import torch
-  (ingest / the API container shouldn't need torch). `process_segment` returns `transcripts=[]` for now.
-- aditya: on macOS, importing both `cv2` (opencv) and `av` (faster-whisper) in one process prints an objc
-  "libavdevice implemented in both" warning; both bundle ffmpeg. Avoid importing both in the worker if it causes trouble.
-- darshil: `search/settings.py::FRAME_LEN_SEC` reads the `FIXED_FPS` env var directly instead of importing indexing code.
+- everyone: after T1, a worker no longer exits while other segments are `PROCESSING`; it waits until they finish or
+  their lease runs out. A video whose segment fails 3 times is now `FAILED` (it used to stay `INDEXING`).
+- everyone: `kill` on `uv run python -m ...` only kills the `uv` wrapper. Use `.venv/bin/python -m ...` when you need
+  signals to reach the worker.
+- aditya: thanks for the fresh-clone test note; fixed with `tests/pipeline/conftest.py` (no shared-file change).
+- aditya, darshil: read your STATUS files and the area docs; nothing is blocked on me for your current tasks.
