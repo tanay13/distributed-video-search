@@ -1,11 +1,11 @@
 # Status: Darshil (Search)
 
 _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-04_
 
 ## Current task
-- Speech windows (branch darshil/speech-windows): migration 302 + windows built by `build_timeline`, used by `retrieve.transcripts`.
-  Next: you confirm the 12 lecture ranges (clips in `eval/data/lectures/verify/`), then Experiment C on the test split.
+- Experiment C run (branch darshil/experiment-c): `python -m eval.experiment_c`. Results below. Next: docs/areas/search.md, report section.
+  Plots need matplotlib, which is not in pyproject.toml (needs a [contract] PR); the script skips plots without it.
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)
@@ -51,6 +51,14 @@ _Last updated: 2026-12-03_
   Lecture smoke test, 12 queries, windows off -> on, ordered arm: temporal Recall@1 IoU0.5 0.00 -> 0.75 (mean IoU 0.03 -> 0.62; whole-video reference 0.16),
   compositional 0.00 -> 0.25 (mean IoU 0.12 -> 0.29). Caveats: n=4 per level, times not yet verified, window size fixed a priori (20/10 s, not tuned),
   and the queries paraphrase the transcript's own words, which favours text search.
+- Experiment C (frame-only vs single-event vs ordered, plus a whole-video reference), run with `python -m eval.experiment_c`: per level n, Recall@1/5 at IoU 0.5
+  with 95% Wilson intervals, mean IoU, paired win/loss counts; searching all videos and inside the right video; hand-written plans so no API key.
+  Test split: 227 simple / 25 compositional / 12 temporal. Result is MIXED (pooled val+test, nothing was tuned on val):
+  * lectures, temporal (speech, A and B minutes apart): ordered Recall@1 IoU0.5 = 3/4 across all videos (0/4 for frame-only and single-event), mean IoU 0.62 vs 0.00 / 0.04
+  * Charades temporal (two short actions in a 30 s clip): ordered does NOT help; inside the right video 2/29 vs 8/29 for frame-only
+  * simple and compositional: arms are identical on Charades (one-event plans); speech helps lectures (single-event/ordered 2/4 vs 0/4 compositional)
+  * searching all 150 Charades videos is near zero for every arm (right video in top 5: about 5-12%); Charades-STA is a localisation benchmark
+  Caveats: lecture n is 4 per level (1 temporal query in the test split), lecture queries paraphrase transcript words, Charades truth comes from Charades' action labels.
 
 ## In progress
 -
