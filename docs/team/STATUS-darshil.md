@@ -5,7 +5,7 @@ _Last updated: 2026-12-05_
 
 ## Current task
 - Docs (branch darshil/docs-search): `docs/areas/search.md` written, `experiments/temporal/README.md` points to Experiment C.
-- Next: small `[contract]` PR for matplotlib; report section; the real planner check once an API key exists.
+- Next: report section; the real planner check once an API key exists.
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)

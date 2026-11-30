@@ -160,7 +160,7 @@ uv run pytest tests/search
 ```
 
 They use fakes (a fake connection, a fake embedder, a fake Claude client). They need no database, no CLIP and no
-API key. The SQL was checked separately against real Postgres. The few tests that draw plots skip themselves if
+API key. The SQL was checked separately against real Postgres. The one test that draws a plot skips itself if
 `matplotlib` is not installed.
 
 ## Known limits
