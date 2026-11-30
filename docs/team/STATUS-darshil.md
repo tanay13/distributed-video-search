@@ -1,12 +1,11 @@
 # Status: Darshil (Search)
 
 _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-11-29_
+_Last updated: 2026-11-30_
 
 ## Current task
-- Index the 150 Charades clips (needs MinIO + worker) and run the eval harness for real. Then lectures, hand-labelled queries
-  with plans, and Experiment C.
-- Still to do: pick lectures and start eval/queries/darshil.jsonl (aditya is waiting on the dataset for his queries)
+- Lectures indexed (3 MIT OCW lectures, Whisper on). Next: draft hand-labelled queries (with plans) from real transcripts, then Experiment C.
+- Still to do: start eval/queries/darshil.jsonl (aditya is waiting on the dataset for his queries)
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)
@@ -31,6 +30,12 @@ _Last updated: 2026-11-29_
 - Charades-STA download: `python -m eval.charades_sta [--dry-run] [--videos N]` fetches only the chosen videos from the 16 GB archive
   by HTTP range requests. Default 150 videos = 1.24 h, 446 simple queries, 251 MB (downloaded locally on 2026-11-29). Output goes to git-ignored `eval/data/charades_sta/`.
   Licence is non-commercial research use, no redistribution: that data must never be committed.
+- Charades baseline (150 clips indexed, 446 simple queries, corpus-wide, picture only): right video in top 5 = 11%, Recall@1 IoU0.5 = 1.8%
+  (chance for video@5 is 3.3%). With the right video given, search beats a random window on mean IoU (0.31 vs 0.22) and Recall@1 IoU0.3
+  (45% vs 33%). Charades-STA is built for locating a moment in a known video, not for searching a collection.
+- Lectures: `python -m eval.lectures` downloads 3 MIT OpenCourseWare lectures (6.006 Spring 2020 L1+L2, 6.172 Fall 2018 L1; 2.6 h, 366 MB)
+  from the Internet Archive, CC BY-NC-SA, checked against the archive's size + SHA-1. Attribution is written to `eval/data/lectures/ATTRIBUTION.txt`
+  and must be cited in the report. Whisper small on CPU took 7-15 s per 30 s segment (0.25-0.5x real time).
 
 ## In progress
 -
@@ -48,6 +53,8 @@ _Last updated: 2026-11-29_
 -
 
 ## Notes for teammates
+- everyone: speed tip for Windows/Docker Desktop: `localhost` costs 2 s per connection (IPv6 tried first). Use `POSTGRES_HOST=127.0.0.1` and
+  `S3_ENDPOINT_URL=http://127.0.0.1:9000`: ingesting 150 clips went from ~90 s each to ~0.2 s each.
 - everyone: the Charades data in `eval/data/` is licensed for non-commercial research and must not be shared or committed. Run the script yourself
   (same seed = same subset). Queries use `"video": "<id>.mp4"` (the filename), because `video_id` in the database is a new UUID per ingest.
 - aditya (FYI, no action needed): scene detection costs about 4.7 s per segment in fixed overhead (child process start), so 30 s segments
