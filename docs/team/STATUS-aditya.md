@@ -4,63 +4,28 @@ _Only Aditya (and Aditya's Claude) edits this file. Everyone reads all three STA
 _Last updated: 2026-11-29_
 
 ## Current task
-- A4 scenes: branch `aditya/scenes`, built on `aditya/config-version` (A5) + `aditya/contract-scene-cuts`.
-  Merge order: `[contract]` PR, then A5, then A4.
-- Next: labelled queries (`eval/queries/aditya.jsonl`), `docs/areas/indexing.md`; A6 after Darshil's D7.
+- Docs: `docs/areas/indexing.md` (how indexing works, every setting, how to run and test it). Branch `aditya/indexing-docs`.
+- Next: labelled queries (`eval/queries/aditya.jsonl`) once the eval dataset is chosen; `[contract]` PR for the
+  indexing vars in `.env.example`; A6 (Experiment B) after Darshil's D7.
 
 ## Done
-- A4 (branch `aditya/scenes`):
-  - `indexing/scenes.py`: PySceneDetect ContentDetector (`SCENE_THRESHOLD=27`) per segment, run in a child process so
-    the worker never imports OpenCV (its bundled ffmpeg clashes with PyAV's on macOS). Each cut is owned by the
-    segment whose core contains it. `merge_cuts` applies `MIN_SCENE_SEC=1` once per video.
-  - Migration `201_scenes.sql`: `frames.scene_id`, `scene_cuts(video_id, segment_id, cut_sec)`,
-    `scenes(video_id, scene_id, start_sec, end_sec, frame_count, embedding, config_version)` + HNSW (cosine).
-  - `finalize_video`: merge cuts -> intervals over [0, duration], set `frames.scene_id`, rebuild `scenes` with
-    `l2_normalize(avg(embedding))`. Scenes without frames are skipped. Idempotent (delete + insert).
-  - `config_version()` adds `scenes=content(27,1)|off`. Settings: `SCENES`, `SCENE_THRESHOLD`, `MIN_SCENE_SEC`.
-  - Tests: `tests/indexing/test_scenes.py` (+ `RUN_DB_TESTS=1`: finalize twice on Postgres, rolled back).
-  - Checked on Postgres with a 3-min video of 12 shots with known cuts (5 inside segment overlaps): 11/11 cuts found,
-    max error 0.08 s, each overlap cut stored once, 192/192 frames in the right scene, finalize twice = same rows,
-    HNSW index used for scene search.
-- A5 (branch `aditya/config-version`):
-  - Migration `202_config_version.sql`: nullable `config_version` on `frames` and `transcripts` (+ index), existing rows
-    filled from `videos.config_version`. Applied and re-run on local Postgres: idempotent.
-  - `save_segment` writes the config the worker actually used (`result.stats["config_version"]`).
-  - `indexing.check_config`: `process_segment` raises if the worker's settings differ from the video's (set at ingest),
-    so one video never mixes configs. Empty task config (old videos) is accepted.
-  - Checked on Postgres: same lecture ingested twice (fixed: 69 frames, adaptive: 65 frames), each row labelled with its
-    own video's config; a fixed-mode worker refuses the adaptive video with a clear message.
-- A2 + A3 merged (PRs #10, #11).
-- A3 (branch `aditya/whisper`):
-  - `indexing/transcribe.py`: ffprobe (audio? duration), ffmpeg -> 16 kHz mono wav, faster-whisper (`WHISPER_MODEL=small`,
-    cuda/float16 or cpu/int8, temperature 0, VAD, word timestamps). Global timestamps. No audio track -> [].
-  - Overlap rule per WORD (midpoint in the segment's core), with the core boundary placed at the quietest 50 ms of the
-    overlap's middle half, on the global time grid, so both neighbours pick the same point. A fixed boundary
-    (start + overlap/2) lost or doubled words, because each segment's whisper times a word slightly differently.
-  - Samples are passed to whisper as a numpy array: faster-whisper's own PyAV decoding crashes with the installed `av`.
-  - `persist.save_segment`: delete + insert the segment's transcripts (no commit). `config_version()` adds `whisper=small|off`.
-  - Settings: `TRANSCRIBE`, `WHISPER_MODEL/DEVICE/COMPUTE/LANGUAGE/VAD`; reads `SEGMENT_OVERLAP_SEC` (pipeline's env var).
-  - Tests: `tests/indexing/test_transcribe.py`. Real model opt-in (`RUN_WHISPER_TESTS=1`, macOS `say`): speech across a
-    segment boundary, every word exactly once, 8/8 runs.
-  - End to end on Postgres (2026-11-29): a 69 s spoken lecture (macOS `say`, 3 segments) through ingest -> worker.
-    All 176 script words stored exactly once with global times; both boundary-crossing sentences split at a pause and
-    joined again by `build_timeline`; `websearch_to_tsquery` finds "deadlock", "lock ordering", "page fault",
-    "circular wait"; re-indexing a segment gives identical rows.
-- A2 (branch `aditya/adaptive-sampling`):
-  - `indexing/sampling.py`: `select_frames` (README §4.2 rule as a pure function over (timestamp, diff)),
-    `frame_diffs` (64x36 grayscale mean abs diff), `sample_frames` (applies `SAMPLING_MODE`).
-  - `SAMPLING_MODE=fixed|adaptive` (default fixed, so nothing changes until we switch). Adaptive decodes candidates
-    at `ANALYSIS_FPS=4` and keeps on `SCENE_CUT=0.25`, accumulated change >= `THRESHOLD=0.10` or `MAX_GAP=20`, never
-    closer than `MIN_GAP=0.25`. Starting values, untuned (tuning = A6).
-  - `config_version()` names all rule settings in adaptive mode; `SegmentResult.stats` adds `candidates` and `sampling`.
-  - Tests: `tests/indexing/test_sampling.py` (static, fast motion, drift, cuts, determinism, + real ffmpeg videos).
-- A1 merged (PR #9):
-  - `models/image.py::pad_to_square`: letterbox with CLIP's mean color instead of center-crop. `PAD_TO_SQUARE` (default true).
-  - `embedder.embed_images(paths, *, pad_to_square=None, batch_size=None)`: chunks of `EMBED_BATCH` (default 32),
-    images opened per chunk. Positional contract `embed_images(paths)` is unchanged. Empty input -> (0, 512).
-  - `indexing.config_version()` now ends in `;pad=square|crop`.
-  - Tests: `tests/indexing/test_{image,embedder,config_version}.py`. Real-CLIP check (opt-in, `RUN_CLIP_TESTS=1`):
-    red circle at the right edge of a 16:9 frame is found with padding (0.399 vs 0.324) and missed with crop (0.232 vs 0.273).
+All of A1-A5 is in `main`. How it works now: `docs/areas/indexing.md`.
+- A4 scenes (PRs #12 `[contract] SegmentResult.scene_cuts`, #14): PySceneDetect cuts per segment (child process),
+  each cut owned by one segment; `finalize_video` merges them (`MIN_SCENE_SEC` once per video) and rebuilds
+  `scenes` (mean embedding, HNSW cosine) + `frames.scene_id`. Migration `201_scenes.sql`.
+  Checked on Postgres: 3-min video, 12 shots: 11/11 cuts found (max error 0.08 s, 5 of them inside overlaps,
+  each stored once), 192/192 frames in the right scene, finalize twice = same rows, HNSW index used.
+- A5 config_version (PR #13): `frames.config_version` / `transcripts.config_version` (migration `202`), written with the
+  worker's actual config; `check_config` fails a segment whose worker settings differ from the video's.
+  Checked: same lecture ingested fixed (69 frames) and adaptive (65), rows labelled correctly, mismatch refused.
+- A3 Whisper (PR #11): global timestamps, per-word overlap rule with the boundary in a pause. Checked end to end on a
+  69 s spoken lecture: all 176 words stored once, boundary sentences joined by `build_timeline`, `websearch_to_tsquery`
+  finds them, re-indexing gives identical rows. Real-model test 8/8 runs.
+- A2 adaptive sampling (PR #10): `SAMPLING_MODE=fixed|adaptive` (default fixed), pure `select_frames` rule + tests.
+  Values untuned (tuning = A6).
+- A1 embedder (PR #9): `PAD_TO_SQUARE` letterbox (default on), `EMBED_BATCH` chunks, `config_version()`. Real-CLIP check:
+  object at the right edge found with padding (0.399 vs 0.324), missed with crop (0.232 vs 0.273).
+- Seen: tanay's Phase 0 review request; Phase 0 is in `main` and migrations are applied locally.
 
 ## In progress
 -
@@ -76,13 +41,12 @@ _Last updated: 2026-11-29_
 ## Contract changes I'm proposing
 <!-- Link the [contract] PR, and say what changes for whom. -->
 - Small `[contract]` PR later: add `PAD_TO_SQUARE`, `EMBED_BATCH`, `SAMPLING_MODE`, `ANALYSIS_FPS`, `THRESHOLD`,
-  `MIN_GAP`, `MAX_GAP`, `SCENE_CUT`, `TRANSCRIBE`, `WHISPER_*` to the indexing section of `.env.example` (code has defaults).
+  `MIN_GAP`, `MAX_GAP`, `SCENE_CUT`, `TRANSCRIBE`, `WHISPER_*`, `SCENES`, `SCENE_THRESHOLD`, `MIN_SCENE_SEC` to the indexing section of `.env.example` (code has defaults).
 - Maybe: put the overlap in `SegmentTask` so indexing doesn't read the pipeline's `SEGMENT_OVERLAP_SEC` env var.
-- `[contract] SegmentResult.scene_cuts` (branch `aditya/contract-scene-cuts`): new field `scene_cuts: list[float]`
-  (default empty), cuts each segment owns. Nothing changes for tanay/darshil; needed by A4.
 
 ## Notes for teammates
-- darshil: scenes are ready for D6 once A4 merges: `scenes(video_id, scene_id, start_sec, end_sec, frame_count,
+- everyone: `docs/areas/indexing.md` describes the indexing contracts, tables, settings and how to run them.
+- darshil: scenes are ready for D6 (A4 is merged): `scenes(video_id, scene_id, start_sec, end_sec, frame_count,
   embedding)` with an HNSW cosine index (`embedding <=> q`), and `frames.scene_id` points into it.
 - Known (from v1): frames in a segment overlap are stored twice (once per segment), so they count twice in a
   scene's mean embedding / frame_count. Harmless for now; I may dedupe overlap frames later.
@@ -94,7 +58,7 @@ _Last updated: 2026-11-29_
   `keep_near_best` keeps them all and `group_hits` merges them into one moment = the whole video, even though the
   speech match is at 35-51 s. Real lectures (slides) will have more visual spread, but a speech-heavy query may want
   the speech span to decide the moment's bounds.
-- darshil: transcripts are now written (after A3 merges). A sentence crossing a segment boundary arrives as two pieces
+- darshil: transcripts are now written (A3 is merged). A sentence crossing a segment boundary arrives as two pieces
   (one per segment, touching in time); `build_timeline` joining them is what makes it one interval.
 - tanay: the worker now loads faster-whisper (`small`, ~460 MB download on first run). `TRANSCRIBE=false` skips it.
 - Padding is on by default, so frames indexed after A1 get different embeddings than v1 (`config_version` ends in
