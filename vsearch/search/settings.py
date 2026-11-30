@@ -42,3 +42,8 @@ RERANK_CANDIDATES_PER_EVENT = int(os.getenv("RERANK_CANDIDATES_PER_EVENT", "100"
 # --- coarse-to-fine retrieval
 COARSE_TO_FINE = os.getenv("COARSE_TO_FINE", "true").lower() in ("1", "true", "yes")   # false = search every frame
 CANDIDATE_SCENES = int(os.getenv("CANDIDATE_SCENES", "10"))                            # scenes kept in the coarse step
+
+# --- speech windows (migration 302)
+SPEECH_WINDOWS = os.getenv("SPEECH_WINDOWS", "true").lower() in ("1", "true", "yes")   # false = rank single transcript pieces
+SPEECH_WINDOW_SEC = float(os.getenv("SPEECH_WINDOW_SEC", "20"))                        # window length
+SPEECH_WINDOW_STRIDE_SEC = float(os.getenv("SPEECH_WINDOW_STRIDE_SEC", "10"))          # a new window every this many seconds
