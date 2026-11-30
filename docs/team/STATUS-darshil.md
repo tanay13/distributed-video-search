@@ -1,11 +1,11 @@
 # Status: Darshil (Search)
 
 _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-05_
 
 ## Current task
-- Experiment C run (branch darshil/experiment-c): `python -m eval.experiment_c`. Results below. Next: docs/areas/search.md, report section.
-  Plots need matplotlib, which is not in pyproject.toml (needs a [contract] PR); the script skips plots without it.
+- Docs (branch darshil/docs-search): `docs/areas/search.md` written, `experiments/temporal/README.md` points to Experiment C.
+- Next: small `[contract]` PR for matplotlib; report section; the real planner check once an API key exists.
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)
@@ -59,6 +59,7 @@ _Last updated: 2026-12-04_
   * simple and compositional: arms are identical on Charades (one-event plans); speech helps lectures (single-event/ordered 2/4 vs 0/4 compositional)
   * searching all 150 Charades videos is near zero for every arm (right video in top 5: about 5-12%); Charades-STA is a localisation benchmark
   Caveats: lecture n is 4 per level (1 temporal query in the test split), lecture queries paraphrase transcript words, Charades truth comes from Charades' action labels.
+- Docs: `docs/areas/search.md` (contracts, how a query is answered, settings, tables, evaluation, Experiment C findings, known limits).
 
 ## In progress
 -
