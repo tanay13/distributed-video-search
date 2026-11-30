@@ -4,7 +4,7 @@ _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three S
 _Last updated: 2026-11-29_
 
 ## Current task
-- Search integration (branch darshil/search-integration). Next: coarse-to-fine retrieval over `scenes`, then the evaluation harness.
+- Coarse-to-fine retrieval (branch darshil/coarse-to-fine). Next: evaluation harness + Experiment C.
 - Still to do: pick the eval dataset and start eval/queries/darshil.jsonl (aditya is waiting on the dataset for his queries)
 
 ## Done
@@ -19,6 +19,9 @@ _Last updated: 2026-11-29_
 - Integration: `service.search` = plan -> per-event retrieve + fuse -> group (one event) or rerank (ordered events); falls back to a
   single-event search if no ordered match. `service.search_with_plan(query, plan)` lets experiments force a plan (frame-only vs ordered).
   Speech decides the moment's bounds when the picture is flat (aditya's observation). Fake-DB tests only; not yet run on real data.
+- Coarse-to-fine: `retrieve.frames_in_top_scenes` (best scenes by mean embedding, then frames inside them) and `retrieve.visual_candidates`
+  (falls back to all frames when no scenes). `COARSE_TO_FINE=false` turns it off, `CANDIDATE_SCENES` sets the width.
+  SQL checked on real Postgres with synthetic scenes (docker). Not yet tried on a real indexed video.
 
 ## In progress
 -

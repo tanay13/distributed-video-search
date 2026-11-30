@@ -38,3 +38,7 @@ PLANNER_CACHE_SIZE = int(os.getenv("PLANNER_CACHE_SIZE", "256"))   # plans kept 
 # query (e.g. a lecture of near-identical slides), so speech matches alone decide where the moment is.
 FLAT_VISUAL_SPREAD = float(os.getenv("FLAT_VISUAL_SPREAD", str(SCORE_MARGIN)))
 RERANK_CANDIDATES_PER_EVENT = int(os.getenv("RERANK_CANDIDATES_PER_EVENT", "100"))   # best hits kept per event
+
+# --- coarse-to-fine retrieval
+COARSE_TO_FINE = os.getenv("COARSE_TO_FINE", "true").lower() in ("1", "true", "yes")   # false = search every frame
+CANDIDATE_SCENES = int(os.getenv("CANDIDATE_SCENES", "10"))                            # scenes kept in the coarse step

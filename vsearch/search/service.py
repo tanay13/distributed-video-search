@@ -3,8 +3,8 @@
 How it works:
   1. plan:     the query planner splits the query into events (+ "A before B within N s" relations).
                If it cannot, the whole query is one event.
-  2. retrieve: for each event, embed its description with CLIP and fetch the closest frames; also fetch
-               transcript pieces that match its words.
+  2. retrieve: for each event, embed its description with CLIP and fetch the closest frames (coarse-to-fine:
+               best scenes first, then frames inside them); also fetch transcript pieces that match its words.
   3. fuse:     score = w_visual * CLIP similarity + w_speech * text rank, using that event's weights.
   4. combine:  one event   -> group nearby hits into moments (start -> end).
                several     -> the temporal reranker keeps only chains that happen in order and close together.
@@ -22,7 +22,7 @@ from vsearch.search.rerank import rerank
 
 def event_hits(conn, description: str, weights: dict[str, float]) -> list[tuple]:
     """Scored hits (video_id, filename, t, score) for ONE event, visual and speech fused."""
-    visual = retrieve.frames(conn, embedder.embed_text(description))
+    visual = retrieve.visual_candidates(conn, embedder.embed_text(description))
     speech = retrieve.transcripts(conn, description)
     # Weights are only meaningful when both signals exist: with no speech match, plain CLIP similarity is used.
     if not speech:
