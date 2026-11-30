@@ -43,7 +43,7 @@ def test_compositional_query_truth_is_the_overlap():
 
 
 def test_build_is_deterministic_one_per_video():
-    rows = {f"V{i}": {"actions": "c1 0.00 4.00;c2 5.00 9.00;c4 1.00 3.50"} for i in range(10)}
+    rows = {f"V{i}": {"actions": "c1 0.00 4.00;c2 5.00 9.00;c4 1.00 3.50", "length": "40"} for i in range(10)}
     a = cl.build(rows, CLASSES, list(rows), seed=1, n_each=5)
     assert a == cl.build(rows, CLASSES, list(rows), seed=1, n_each=5)
     assert len(a) == 10 and len({(q["level"], q["video"]) for q in a}) == 10
@@ -55,3 +55,11 @@ def test_joined_phrases_read_naturally():
     assert cl.tail("a person holding a laptop") == "holding a laptop"
     q = cl.temporal_query("ct", "V", ("c4", 0.0, 4.0), ("c3", 5.0, 9.0), CLASSES)
     assert q["query"] == "a person holding a laptop and then awakening somewhere"
+
+
+def test_long_truth_spans_are_skipped():
+    # The only sequential pair spans 0-9 s. In a 20 s clip that is 45% (too long); in a 40 s clip it is 22%.
+    short = {"V": {"actions": "c1 0.00 4.00;c2 5.00 9.00", "length": "20"}}
+    longer = {"V": {"actions": "c1 0.00 4.00;c2 5.00 9.00", "length": "40"}}
+    assert cl.build(short, CLASSES, ["V"], n_each=5) == []
+    assert [q["level"] for q in cl.build(longer, CLASSES, ["V"], n_each=5)] == ["temporal"]

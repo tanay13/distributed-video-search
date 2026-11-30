@@ -10,24 +10,28 @@ SELECT v.video_id, v.filename, f.timestamp_sec,
        1 - (f.embedding <=> %(q)s) AS score          -- cosine similarity (1 = identical direction)
 FROM frames f
 JOIN videos v ON v.video_id = f.video_id
+WHERE (%(fn)s::text IS NULL OR v.filename = %(fn)s)  -- optional: only this video (evaluation uses it)
 ORDER BY f.embedding <=> %(q)s                       -- smallest cosine distance first
 LIMIT %(n)s
 """
 
 
-def frames(conn, query_vec, n: int | None = None) -> list[tuple]:
-    """The n frames closest to query_vec (a normalized CLIP text vector), best first."""
+def frames(conn, query_vec, n: int | None = None, filename: str | None = None) -> list[tuple]:
+    """The n frames closest to query_vec (a normalized CLIP text vector), best first.
+    `filename` limits the search to one video (default: all videos)."""
     n = settings.CANDIDATE_FRAMES if n is None else n
-    return conn.execute(FRAMES_SQL, {"q": query_vec, "n": n}).fetchall()
+    return conn.execute(FRAMES_SQL, {"q": query_vec, "n": n, "fn": filename}).fetchall()
 
 
 # Coarse-to-fine: first find the scenes whose average picture is closest to the query (few rows, so it is cheap),
 # then compare the query with only the frames inside those scenes. Same output shape as frames().
 SCENE_FRAMES_SQL = """
 WITH top_scenes AS (
-    SELECT video_id, scene_id
-    FROM scenes
-    ORDER BY embedding <=> %(q)s
+    SELECT s.video_id, s.scene_id
+    FROM scenes s
+    JOIN videos sv ON sv.video_id = s.video_id
+    WHERE (%(fn)s::text IS NULL OR sv.filename = %(fn)s)
+    ORDER BY s.embedding <=> %(q)s
     LIMIT %(scenes)s
 )
 SELECT v.video_id, v.filename, f.timestamp_sec,
@@ -40,21 +44,22 @@ LIMIT %(n)s
 """
 
 
-def frames_in_top_scenes(conn, query_vec, n: int | None = None, scenes: int | None = None) -> list[tuple]:
+def frames_in_top_scenes(conn, query_vec, n: int | None = None, scenes: int | None = None,
+                         filename: str | None = None) -> list[tuple]:
     """The n best frames among the `scenes` best scenes, best first. Empty if no scenes are indexed
     (SCENES=false, or the video is not finalized yet): the caller then falls back to frames()."""
     n = settings.CANDIDATE_FRAMES if n is None else n
     scenes = settings.CANDIDATE_SCENES if scenes is None else scenes
-    return conn.execute(SCENE_FRAMES_SQL, {"q": query_vec, "n": n, "scenes": scenes}).fetchall()
+    return conn.execute(SCENE_FRAMES_SQL, {"q": query_vec, "n": n, "scenes": scenes, "fn": filename}).fetchall()
 
 
-def visual_candidates(conn, query_vec) -> list[tuple]:
+def visual_candidates(conn, query_vec, filename: str | None = None) -> list[tuple]:
     """Frame candidates for one event: coarse-to-fine when enabled and scenes exist, else every frame."""
     if settings.COARSE_TO_FINE:
-        hits = frames_in_top_scenes(conn, query_vec)
+        hits = frames_in_top_scenes(conn, query_vec, filename=filename)
         if hits:
             return hits
-    return frames(conn, query_vec)
+    return frames(conn, query_vec, filename=filename)
 
 
 def keep_near_best(hits: list[tuple], margin: float) -> list[tuple]:
@@ -78,16 +83,17 @@ FROM transcripts t
 JOIN videos v ON v.video_id = t.video_id,
      (SELECT replace(plainto_tsquery('english', %(text)s)::text, '&', '|')::tsquery) AS tq(q)
 WHERE t.search_vector @@ q
+  AND (%(fn)s::text IS NULL OR v.filename = %(fn)s)
 ORDER BY rank DESC
 LIMIT %(n)s
 """
 
 
-def transcripts(conn, text: str, n: int | None = None) -> list[tuple]:
+def transcripts(conn, text: str, n: int | None = None, filename: str | None = None) -> list[tuple]:
     """Transcript pieces matching ANY content word in `text`, best first.
 
     Returns (video_id, filename, start_sec, end_sec, rank). Rank is Postgres' ts_rank_cd, so it is only
     comparable within one query (fusion normalizes it). A query with no usable words returns [].
     """
     n = settings.CANDIDATE_TRANSCRIPTS if n is None else n
-    return conn.execute(TRANSCRIPTS_SQL, {"text": text, "n": n}).fetchall()
+    return conn.execute(TRANSCRIPTS_SQL, {"text": text, "n": n, "fn": filename}).fetchall()

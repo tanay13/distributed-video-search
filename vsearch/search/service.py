@@ -20,10 +20,11 @@ from vsearch.search.grouping import group_hits
 from vsearch.search.rerank import rerank
 
 
-def event_hits(conn, description: str, weights: dict[str, float]) -> list[tuple]:
-    """Scored hits (video_id, filename, t, score) for ONE event, visual and speech fused."""
-    visual = retrieve.visual_candidates(conn, embedder.embed_text(description))
-    speech = retrieve.transcripts(conn, description)
+def event_hits(conn, description: str, weights: dict[str, float], filename: str | None = None) -> list[tuple]:
+    """Scored hits (video_id, filename, t, score) for ONE event, visual and speech fused.
+    `filename` limits retrieval to one video."""
+    visual = retrieve.visual_candidates(conn, embedder.embed_text(description), filename)
+    speech = retrieve.transcripts(conn, description, filename=filename)
     # Weights are only meaningful when both signals exist: with no speech match, plain CLIP similarity is used.
     if not speech:
         return retrieve.keep_near_best(visual, settings.SCORE_MARGIN)
@@ -35,10 +36,11 @@ def event_hits(conn, description: str, weights: dict[str, float]) -> list[tuple]
     return fuse(visual, speech, weights["visual"], weights["speech"], settings.FRAME_LEN_SEC)
 
 
-def search_with_plan(query: str, plan: QueryPlan, top_k: int = 5) -> list[Moment]:
-    """Run a given plan. Used by search(); also lets experiments force a plan (e.g. frame-only vs ordered)."""
+def search_with_plan(query: str, plan: QueryPlan, top_k: int = 5, *, only_video: str | None = None) -> list[Moment]:
+    """Run a given plan. Used by search(); also lets experiments force a plan (e.g. frame-only vs ordered)
+    and, with `only_video` (a file name), ask "where in THIS video?" instead of searching the whole collection."""
     with connect() as conn:
-        per_event = {e.id: event_hits(conn, e.description, e.weights) for e in plan.events}
+        per_event = {e.id: event_hits(conn, e.description, e.weights, only_video) for e in plan.events}
 
     if not plan.relations:                       # one event (or unrelated events: only the first is searched)
         hits = per_event[plan.events[0].id]

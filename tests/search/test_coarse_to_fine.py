@@ -53,5 +53,5 @@ def test_can_be_switched_off(monkeypatch):
 
 def test_sql_orders_by_cosine_distance_and_skips_unsceneed_frames():
     sql = retrieve.SCENE_FRAMES_SQL
-    assert "FROM scenes" in sql and "ORDER BY embedding <=> %(q)s" in sql      # same operator as frames
+    assert "FROM scenes" in sql and "ORDER BY s.embedding <=> %(q)s" in sql      # same operator as frames
     assert "JOIN frames f ON f.video_id = t.video_id AND f.scene_id = t.scene_id" in sql
