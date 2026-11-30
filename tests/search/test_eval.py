@@ -88,3 +88,33 @@ def test_run_and_table_with_a_fake_search():
                                    "frame-only": metrics.aggregate(run_eval.run(qs, nothing))})
     assert "ordered" in table and "frame-only" in table and "temporal" in table
     assert run_eval.run(qs, perfect)[0]["recall@1_iou0.5"] is True
+
+
+def test_video_given_passes_the_right_file_name_to_search():
+    seen = []
+
+    def fake(q, k, only_video=None):
+        seen.append(only_video)
+        return []
+
+    qs = [Q, dict(Q, id="q2", video="b.mp4")]
+    run_eval.run(qs, fake, video_given=True)
+    assert seen == ["a.mp4", "b.mp4"]
+    seen.clear()
+    run_eval.run(qs, fake, video_given=False)
+    assert seen == [None, None]
+
+
+def test_mean_weights_averages_plan_events_and_has_a_default():
+    plan = {"events": [{"id": 1, "description": "a", "weights": {"visual": 0.2, "speech": 0.8}},
+                       {"id": 2, "description": "b", "weights": {"visual": 0.4, "speech": 0.6}}], "relations": []}
+    w = run_eval.mean_weights(plan)
+    assert w["visual"] == pytest.approx(0.3) and w["speech"] == pytest.approx(0.7)
+    d = run_eval.mean_weights(None)
+    assert d["visual"] + d["speech"] == pytest.approx(1.0)
+
+
+def test_three_modes_exist_and_table_lists_them():
+    assert set(run_eval.MODES) == {"frame-only", "single-event", "ordered", "whole-video"}
+    table = run_eval.format_table({m: metrics.aggregate(run_eval.run([Q], lambda q, k: [])) for m in run_eval.MODES})
+    assert all(m in table for m in run_eval.MODES)

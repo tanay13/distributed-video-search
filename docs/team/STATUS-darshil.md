@@ -1,12 +1,11 @@
 # Status: Darshil (Search)
 
 _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-12-01_
+_Last updated: 2026-12-02_
 
 ## Current task
-- Labelled queries drafted (branch darshil/labelled-queries): 12 lecture queries in `eval/queries/darshil.jsonl` (4 simple, 4 compositional,
-  4 temporal) with DRAFT time ranges that still need checking against the video; 80 Charades two-step / simultaneous queries generated locally.
-  Next: confirm the lecture times, add a single-event-with-speech arm and a video-given option to the harness, run Experiment C.
+- Harness arms + corrected ground truth (branch darshil/harness-arms). Next: confirm the 12 lecture time ranges by watching, then Experiment C
+  on the test split. Open question: speech moments are single sentences while a human-sized answer is 20-40 s (see Notes).
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)
@@ -41,6 +40,11 @@ _Last updated: 2026-12-01_
   from Whisper piece boundaries and are drafts until checked by watching. `python -m eval.charades_levels` builds 40 temporal ("A and then B",
   truth = start of A to end of B) and 40 compositional ("A while B", truth = overlap) queries for the Charades clips from Charades' own timed action
   annotations, one pair per video, fixed seed; output is git-ignored (licence).
+- Harness: modes `frame-only` (picture only), `single-event` (whole query, picture+speech with the plan's weights), `ordered`, and `whole-video`
+  (REFERENCE: told the right video, answers the whole clip). `--video-given` searches only inside the right video (`search_with_plan(only_video=...)`,
+  a file-name filter in `retrieve.*` SQL). Found and fixed a flaw in my own ground truth: Charades temporal spans covered a median 75% of the clip,
+  so returning the whole video scored well; `eval.charades_levels` now keeps spans <= 40% of the clip (29 temporal + 40 compositional queries).
+  Lecture ranges re-cut to the exact sentences (15-40 s simple/compositional, true A-to-B span for temporal); still need checking by watching.
 
 ## In progress
 -
@@ -58,6 +62,8 @@ _Last updated: 2026-12-01_
 -
 
 ## Notes for teammates
+- Smoke results (not final; lecture times unverified): speech finds the right lecture (video-hit@5 = 1.0 vs 0.5 picture-only) but returns one 2-3 s sentence,
+  so IoU with a 30 s range stays low. On Charades inside the right video, ordered search does not beat frame-only (R@1 IoU0.5 0.06 vs 0.24).
 - everyone: speed tip for Windows/Docker Desktop: `localhost` costs 2 s per connection (IPv6 tried first). Use `POSTGRES_HOST=127.0.0.1` and
   `S3_ENDPOINT_URL=http://127.0.0.1:9000`: ingesting 150 clips went from ~90 s each to ~0.2 s each.
 - everyone: the Charades data in `eval/data/` is licensed for non-commercial research and must not be shared or committed. Run the script yourself

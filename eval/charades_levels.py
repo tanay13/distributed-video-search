@@ -25,6 +25,9 @@ MAX_GAP_SEC = 10.0       # temporal: B starts at most this long after A ends
 MIN_DUR_SEC = 2.0        # both actions at least this long
 MIN_OVERLAP_SEC = 2.0    # compositional: actions overlap at least this long
 PLAN_SLACK_SEC = 15.0    # the hand-written plan allows this much more than the true gap
+# The true span may cover at most this share of the clip. Otherwise "return the whole video" scores well on IoU
+# without finding anything (with spans from the first action's start to the second's end, the median was 75%).
+MAX_SPAN_FRAC = 0.4
 
 
 def parse_actions(field: str) -> list[tuple[str, float, float]]:
@@ -84,13 +87,17 @@ def compositional_query(qid: str, video: str, a, b, classes: dict) -> dict:
                      "relations": []}}
 
 
-def build(rows: dict, classes: dict, videos: list[str], seed: int = 0, n_each: int = 40) -> list[dict]:
-    """Up to n_each temporal and n_each compositional queries, at most one of each per video."""
+def build(rows: dict, classes: dict, videos: list[str], seed: int = 0, n_each: int = 40,
+          max_span_frac: float = MAX_SPAN_FRAC) -> list[dict]:
+    """Up to n_each temporal and n_each compositional queries, at most one of each per video.
+    Pairs whose true span is longer than max_span_frac of the clip are skipped (see MAX_SPAN_FRAC)."""
     rng = random.Random(seed)
     temporal, compositional = [], []
     for v in sorted(videos):
         acts = parse_actions(rows[v]["actions"])
-        seq, sim = sequential_pairs(acts), simultaneous_pairs(acts)
+        limit = max_span_frac * float(rows[v]["length"])
+        seq = [(a, b) for a, b in sequential_pairs(acts) if b[2] - a[1] <= limit]
+        sim = [(a, b) for a, b in simultaneous_pairs(acts) if min(a[2], b[2]) - max(a[1], b[1]) <= limit]
         if seq:
             temporal.append((v, rng.choice(seq)))
         if sim:
@@ -118,6 +125,7 @@ def main() -> None:
     path = args.dir / "queries_levels.jsonl"
     path.write_text("".join(json.dumps(q) + "\n" for q in queries), encoding="utf-8")
     kinds = {k: sum(q["level"] == k for q in queries) for k in ("temporal", "compositional")}
+    print(f"truth spans are at most {MAX_SPAN_FRAC:.0%} of each clip")
     print(f"wrote {len(queries)} queries to {path}: {kinds}")
 
 
