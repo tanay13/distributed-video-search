@@ -1,11 +1,11 @@
 # Status: Darshil (Search)
 
 _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-12-01_
+_Last updated: 2026-11-29_
 
 ## Current task
-- Query planner (branch darshil/query-planner). Next: wire planner + fusion + reranker into `service.search`, then the evaluation harness.
-- Still to do: pick the eval dataset and start eval/queries/darshil.jsonl
+- Search integration (branch darshil/search-integration). Next: coarse-to-fine retrieval over `scenes`, then the evaluation harness.
+- Still to do: pick the eval dataset and start eval/queries/darshil.jsonl (aditya is waiting on the dataset for his queries)
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)
@@ -16,6 +16,9 @@ _Last updated: 2026-12-01_
   intervals, join speech pieces cut by a segment boundary). Migration applied and build_timeline checked on real Postgres (idempotent, boundary pieces joined).
 - Query planner: `search/planner.py` (`plan_query`, `validate_plan`, `default_plan`). Claude call with a JSON schema, strict validation,
   one-event fallback on any failure, in-memory cache by query hash. Tested with a fake client; no real API call made yet (needs ANTHROPIC_API_KEY).
+- Integration: `service.search` = plan -> per-event retrieve + fuse -> group (one event) or rerank (ordered events); falls back to a
+  single-event search if no ordered match. `service.search_with_plan(query, plan)` lets experiments force a plan (frame-only vs ordered).
+  Speech decides the moment's bounds when the picture is flat (aditya's observation). Fake-DB tests only; not yet run on real data.
 
 ## In progress
 -
@@ -33,4 +36,4 @@ _Last updated: 2026-12-01_
 -
 
 ## Notes for teammates
--
+- aditya: thanks for the scenes note and the flat-score observation; handled in `service.event_hits` (flat pictures -> speech spans set the bounds).

@@ -32,3 +32,9 @@ PLANNER_EFFORT = os.getenv("PLANNER_EFFORT", "low")               # planning is 
 PLANNER_TIMEOUT_SEC = float(os.getenv("PLANNER_TIMEOUT_SEC", "15"))
 PLANNER_MAX_EVENTS = int(os.getenv("PLANNER_MAX_EVENTS", "4"))
 PLANNER_CACHE_SIZE = int(os.getenv("PLANNER_CACHE_SIZE", "256"))   # plans kept in memory, keyed by query hash
+
+# --- integration (service.search)
+# If the best and worst candidate frame scores differ by less than this, the picture says nothing about the
+# query (e.g. a lecture of near-identical slides), so speech matches alone decide where the moment is.
+FLAT_VISUAL_SPREAD = float(os.getenv("FLAT_VISUAL_SPREAD", str(SCORE_MARGIN)))
+RERANK_CANDIDATES_PER_EVENT = int(os.getenv("RERANK_CANDIDATES_PER_EVENT", "100"))   # best hits kept per event

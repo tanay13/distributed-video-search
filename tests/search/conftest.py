@@ -17,3 +17,13 @@ if "vsearch.models.embedder" not in sys.modules:
         sys.modules["vsearch.models.embedder"] = fake
         import vsearch.models
         vsearch.models.embedder = fake
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def no_real_planner(monkeypatch):
+    """Tests never call the Claude API: the planner returns the one-event fallback unless a test sets its own."""
+    from vsearch.search import planner
+    monkeypatch.setattr(planner, "plan_query", planner.default_plan)
