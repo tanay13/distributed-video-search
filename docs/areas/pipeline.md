@@ -59,9 +59,41 @@ scene cuts, 3 scenes and timeline row, status READY.
 Gotcha: `kill` on `uv run python -m ...` kills the `uv` wrapper, not the worker it started. Run the worker with
 `.venv/bin/python -m vsearch.pipeline.worker` (or `exec` it in a container) when signals must reach it.
 
+## HTTP API (T5)
+
+`vsearch/api/app.py`, a thin FastAPI layer over ingest, the `segments` table and Darshil's `search()`.
+Interactive docs at `/docs` while it runs.
+
+| Method | Path | What it does |
+|---|---|---|
+| `POST` | `/videos` | Multipart upload (field `file`). Streams to a temp file, then `ingest(path, filename)`. `201 {"video_id", "filename", "status": "INDEXING"}`. `400` empty or not a video (ffprobe fails), `413` over `MAX_UPLOAD_MB`. |
+| `GET` | `/videos/{id}/status` | `{"status", "filename", "duration_sec", "segments": {total, pending, processing, done, failed}, "progress"}` from Postgres. `404` unknown, `422` not a UUID. |
+| `POST` | `/search` | `{"query", "top_k" (1..MAX_TOP_K)}` → `{"query", "cached", "results": [{video_id, filename, start_sec, end_sec, score, clip_url}]}`. `503` if search fails. |
+| `GET` | `/health` | Liveness: the process answers. |
+| `GET` | `/health/ready` | Readiness: Postgres and MinIO reachable (`503` if not). Reports Redis but doesn't need it. |
+
+- **clip_url** = presigned URL of the original video + `#t=start,end`, so a browser plays just the moment. The URL
+  is signed with the MinIO address the API was given (`S3_ENDPOINT_URL`); in containers the browser needs a public
+  address (T6).
+- **Search cache.** `cache:search:{sha256(top_k | normalised query)}` in Redis for `SEARCH_CACHE_SEC` (60 s). Cached
+  results have no `clip_url`; fresh URLs are signed on every response, because presigned URLs expire. Redis down or
+  `REDIS_URL=` empty: every request is a miss and search still works. Measured on the live server: 1.04 s uncached,
+  0.03 s cached.
+- **Blocking work.** Endpoints are plain `def`, so FastAPI runs them in its thread pool and ffprobe, MinIO, Postgres
+  and CLIP calls don't block the event loop. CLIP's text encoder is loaded at startup (`PRELOAD_MODEL`).
+- Status reads Postgres for now; T3 adds the Redis `job:{video_id}:progress` hash.
+
+```bash
+uv run python -m vsearch.api --port 8000            # or: uv run uvicorn vsearch.api.app:app --reload
+curl -F file=@lecture.mp4 localhost:8000/videos
+curl localhost:8000/videos/<video_id>/status
+curl -X POST localhost:8000/search -H 'content-type: application/json' -d '{"query": "red car", "top_k": 5}'
+```
+
 ## Settings
 
-All in `vsearch/pipeline/settings.py`, read from env vars or `.env`.
+Pipeline settings are in `vsearch/pipeline/settings.py`, API settings in `vsearch/api/settings.py`, all read from
+env vars or `.env`.
 
 | Env var | Default | Meaning |
 |---|---|---|
@@ -71,11 +103,17 @@ All in `vsearch/pipeline/settings.py`, read from env vars or `.env`.
 | `MAX_ATTEMPTS` | `3` | tries per segment, counting the first |
 | `POLL_SEC` | `5` | how often an idle worker checks again while others hold segments |
 | `EXIT_WHEN_IDLE` | `true` | `false`: wait for new work forever (k8s) |
+| `REDIS_URL` | `redis://localhost:6379/0` | search cache; empty = no cache |
+| `SEARCH_CACHE_SEC` | `60` | how long a cached search result lives |
+| `CLIP_URL_EXPIRES_SEC` | `3600` | lifetime of a presigned `clip_url` |
+| `MAX_UPLOAD_MB` | `2048` | larger uploads get `413` |
+| `MAX_TOP_K` | `50` | upper bound for `top_k` |
+| `PRELOAD_MODEL` | `true` | load CLIP when the API starts |
 
 ## Run it
 
 ```bash
-docker compose up -d                                    # Postgres + MinIO
+docker compose up -d                                    # Postgres + MinIO + Redis
 uv run python scripts/migrate.py                        # apply db/migrations (idempotent)
 uv run python -m vsearch.pipeline.ingest video.mp4      # register + upload + PENDING segments
 uv run python -m vsearch.pipeline.worker                # run in several terminals to share the work
@@ -86,6 +124,8 @@ uv run python -m vsearch.pipeline.worker                # run in several termina
 ```bash
 uv run pytest tests/pipeline                    # no database needed
 RUN_DB_TESTS=1 uv run pytest tests/pipeline     # also the claim / lease / retry SQL on the docker Postgres
+uv run pytest tests/api                         # API with fakes, no stack needed
+RUN_E2E_TESTS=1 uv run pytest tests/api         # upload -> real worker -> status -> search -> clip URL -> cache
 ```
 
-The DB tests create a throwaway video and delete it afterwards.
+The DB and end-to-end tests create a throwaway video and delete its rows afterwards.
