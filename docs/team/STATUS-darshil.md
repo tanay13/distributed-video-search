@@ -4,8 +4,9 @@ _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three S
 _Last updated: 2026-11-29_
 
 ## Current task
-- Coarse-to-fine retrieval (branch darshil/coarse-to-fine). Next: evaluation harness + Experiment C.
-- Still to do: pick the eval dataset and start eval/queries/darshil.jsonl (aditya is waiting on the dataset for his queries)
+- Evaluation harness (branch darshil/eval-harness): `eval/metrics.py` + `eval/run_eval.py`, tested with fakes. Next: index the Charades clips
+  (needs MinIO + worker) and run it for real; then lectures + hand-labelled queries + Experiment C.
+- Still to do: pick lectures and start eval/queries/darshil.jsonl (aditya is waiting on the dataset for his queries)
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)
@@ -22,6 +23,11 @@ _Last updated: 2026-11-29_
 - Coarse-to-fine: `retrieve.frames_in_top_scenes` (best scenes by mean embedding, then frames inside them) and `retrieve.visual_candidates`
   (falls back to all frames when no scenes). `COARSE_TO_FINE=false` turns it off, `CANDIDATE_SCENES` sets the width.
   SQL checked on real Postgres with synthetic scenes (docker). Not yet tried on a real indexed video.
+- Eval harness: `python -m eval.run_eval --queries <jsonl...> --split val|test|all --mode frame-only|ordered|both`. Recall@K at IoU 0.3/0.5,
+  video-hit@K, mIoU@1, per level (simple / compositional / temporal). Videos are split val/test by file name (50/50, stable) so settings
+  are tuned on val and reported on test. A query may carry a hand-written `plan` so the ordered arm needs no API key.
+- Laptop timing (i7-12650H, RTX 3050 Ti 4 GB): CLIP 100 frames/s on GPU, 26 on CPU; Whisper small on CPU 0.14x real time on clear speech;
+  scene detection 0.16 s per video-second (about 4.7 s fixed cost per segment: child process start).
 
 ## In progress
 -
