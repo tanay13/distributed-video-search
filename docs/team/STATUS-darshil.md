@@ -4,8 +4,8 @@ _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three S
 _Last updated: 2026-11-29_
 
 ## Current task
-- Evaluation harness (branch darshil/eval-harness): `eval/metrics.py` + `eval/run_eval.py`, tested with fakes. Next: index the Charades clips
-  (needs MinIO + worker) and run it for real; then lectures + hand-labelled queries + Experiment C.
+- Index the 150 Charades clips (needs MinIO + worker) and run the eval harness for real. Then lectures, hand-labelled queries
+  with plans, and Experiment C.
 - Still to do: pick lectures and start eval/queries/darshil.jsonl (aditya is waiting on the dataset for his queries)
 
 ## Done
@@ -28,6 +28,9 @@ _Last updated: 2026-11-29_
   are tuned on val and reported on test. A query may carry a hand-written `plan` so the ordered arm needs no API key.
 - Laptop timing (i7-12650H, RTX 3050 Ti 4 GB): CLIP 100 frames/s on GPU, 26 on CPU; Whisper small on CPU 0.14x real time on clear speech;
   scene detection 0.16 s per video-second (about 4.7 s fixed cost per segment: child process start).
+- Charades-STA download: `python -m eval.charades_sta [--dry-run] [--videos N]` fetches only the chosen videos from the 16 GB archive
+  by HTTP range requests. Default 150 videos = 1.24 h, 446 simple queries, 251 MB (downloaded locally on 2026-11-29). Output goes to git-ignored `eval/data/charades_sta/`.
+  Licence is non-commercial research use, no redistribution: that data must never be committed.
 
 ## In progress
 -
@@ -45,4 +48,8 @@ _Last updated: 2026-11-29_
 -
 
 ## Notes for teammates
+- everyone: the Charades data in `eval/data/` is licensed for non-commercial research and must not be shared or committed. Run the script yourself
+  (same seed = same subset). Queries use `"video": "<id>.mp4"` (the filename), because `video_id` in the database is a new UUID per ingest.
+- aditya (FYI, no action needed): scene detection costs about 4.7 s per segment in fixed overhead (child process start), so 30 s segments
+  spend most of their scene time on startup (measured on 10 clips). Might be worth batching if indexing time matters.
 - aditya: thanks for the scenes note and the flat-score observation; handled in `service.event_hits` (flat pictures -> speech spans set the bounds).
