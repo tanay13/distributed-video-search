@@ -46,10 +46,12 @@ def make_segments(duration: float, seg_len: float, overlap: float) -> list[tuple
         start += step
 
 
-def ingest(path: str) -> str:
+def ingest(path: str, filename: str | None = None) -> str:
+    """Register the video at `path`. `filename` is the name users see (the API passes the uploaded file's name,
+    since `path` is then a temp file); default: the name of `path`."""
     video_id = str(uuid.uuid4())
-    filename = Path(path).name
-    object_key = f"raw/{video_id}/original{Path(path).suffix.lower()}"
+    filename = filename or Path(path).name
+    object_key = f"raw/{video_id}/original{Path(filename).suffix.lower() or '.mp4'}"
 
     duration = probe_duration(path)
     segments = make_segments(duration, pipeline_settings.SEGMENT_SEC, pipeline_settings.SEGMENT_OVERLAP_SEC)

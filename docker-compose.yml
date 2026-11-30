@@ -44,6 +44,21 @@ services:
     networks:
       - video_search_net
 
+  # Search result cache (T5); claims + job progress come with T3.
+  redis:
+    image: redis:8.2-alpine
+    restart: unless-stopped
+    command: redis-server --save "" --appendonly no   # cache only: nothing needs to survive a restart
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - video_search_net
+
   minio-init:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     restart: 'no'

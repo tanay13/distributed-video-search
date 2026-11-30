@@ -4,8 +4,9 @@ _Only Tanay (and Tanay's Claude) edits this file. Everyone reads all three STATU
 _Last updated: 2026-11-30_
 
 ## Current task
-- T1 crash recovery + retries: PR open (branch `tanay/crash-recovery`).
-- Next, in this order: T5 FastAPI, T6 containers, T2 RabbitMQ, T3 Redis, T4 protobuf, T7 k8s manifests, T8 experiments.
+- T1 crash recovery + retries: PR #26 open (branch `tanay/crash-recovery`).
+- T5 FastAPI: PR open (branch `tanay/api`, stacked on T1).
+- Next, in this order: T6 containers, T2 RabbitMQ, T3 Redis, T4 protobuf, T7 k8s manifests, T8 experiments.
   Also `eval/queries/tanay.jsonl` and the report section.
 
 ## Done
@@ -22,6 +23,11 @@ _Last updated: 2026-11-30_
     bit-identical embeddings), scene cuts, scenes and timeline identical to a clean run.
   - `tests/pipeline/conftest.py`: pipeline tests import on a fresh clone without `.env` (aditya's note).
   - `docs/areas/pipeline.md` started.
+- T5 FastAPI (branch `tanay/api`): `POST /videos`, `GET /videos/{id}/status`, `POST /search` (calls `search()`,
+  adds a presigned `clip_url#t=start,end`), `GET /health`, `GET /health/ready`. Redis search cache (60 s, fails open,
+  URLs never cached). Redis added to `docker-compose.yml`. `ingest(path, filename)` keeps the uploaded name.
+  Checked: unit tests with fakes; end-to-end test (upload -> worker -> READY -> search -> clip URL -> cache hit);
+  live server: search 1.04 s uncached, 0.03 s cached.
 
 ## In progress
 -
@@ -32,16 +38,19 @@ _Last updated: 2026-11-30_
 ## Requests to others
 <!-- One line each, e.g.  "- [ ] → aditya: transcripts for silent videos should return []  (needed for D2)".
      The person it's addressed to ticks it off by mentioning it in THEIR status file, not by editing this one. -->
-- [ ] → aditya or darshil: review the T1 PR (`tanay/crash-recovery`).
+- [ ] → aditya or darshil: review the T1 PR (#26) and the T5 PR (`tanay/api`).
+- [ ] → darshil (FYI): `POST /search` calls `search(query, top_k)` and caches the result for 60 s in Redis.
 
 ## Contract changes I'm proposing
 <!-- Link the [contract] PR, and say what changes for whom. -->
-- Small `[contract]` PR later: add `LEASE_SEC`, `MAX_ATTEMPTS`, `POLL_SEC`, `EXIT_WHEN_IDLE` to the pipeline section of
+- Small `[contract]` PR later: add `LEASE_SEC`, `MAX_ATTEMPTS`, `POLL_SEC`, `EXIT_WHEN_IDLE`, `REDIS_URL`, `REDIS_PORT`,
+  `SEARCH_CACHE_SEC`, `CLIP_URL_EXPIRES_SEC`, `MAX_UPLOAD_MB`, `MAX_TOP_K`, `PRELOAD_MODEL` to the pipeline section of
   `.env.example` (the code has defaults, so nothing breaks without it).
 
 ## Notes for teammates
 - everyone: after T1, a worker no longer exits while other segments are `PROCESSING`; it waits until they finish or
   their lease runs out. A video whose segment fails 3 times is now `FAILED` (it used to stay `INDEXING`).
+- everyone: `docker compose up -d` now also starts Redis (port 6379). Run the API with `uv run python -m vsearch.api`.
 - everyone: `kill` on `uv run python -m ...` only kills the `uv` wrapper. Use `.venv/bin/python -m ...` when you need
   signals to reach the worker.
 - aditya: thanks for the fresh-clone test note; fixed with `tests/pipeline/conftest.py` (no shared-file change).
