@@ -43,7 +43,7 @@ def test_blank_text_ignored_and_no_audio_gives_nothing():
 class FakeConn:
     """Tiny in-memory stand-in for the three tables build_timeline touches."""
     def __init__(self, frames, transcripts):
-        self.frames, self.transcripts, self.timeline = frames, transcripts, []
+        self.frames, self.transcripts, self.timeline, self.windows = frames, transcripts, [], []
         self._result = []
 
     def execute(self, sql, params=()):
@@ -51,10 +51,14 @@ class FakeConn:
             self._result = [(t,) for t in self.frames]
         elif sql.startswith("SELECT segment_id"):
             self._result = list(self.transcripts)
-        elif sql.startswith("DELETE"):
+        elif sql.startswith("DELETE FROM timeline"):
             self.timeline = []
-        elif sql.startswith("INSERT"):
+        elif sql.startswith("INSERT INTO timeline"):
             self.timeline.append(tuple(params))
+        elif sql.startswith("DELETE FROM speech_windows"):
+            self.windows = []
+        elif sql.startswith("INSERT INTO speech_windows"):
+            self.windows.append(tuple(params))
         return self
 
     def fetchall(self):

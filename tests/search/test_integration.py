@@ -15,7 +15,7 @@ class FakeConn:
         self.frames, self.speech, self._cur = frames, speech, []
 
     def execute(self, sql, params):
-        if "transcripts" in sql:
+        if ("transcripts" in sql or "speech_windows" in sql):
             self._cur = self.speech.get(params["text"], [])
         else:
             self._cur = self.frames.get(params["q"], [])

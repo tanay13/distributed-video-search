@@ -12,7 +12,7 @@ class FakeConn:
 
     def execute(self, sql, params):
         self.last_params = params
-        self._cur = self.speech if "transcripts" in sql else self.rows
+        self._cur = self.speech if ("transcripts" in sql or "speech_windows" in sql) else self.rows
         return self
 
     def fetchall(self):

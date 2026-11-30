@@ -1,11 +1,11 @@
 # Status: Darshil (Search)
 
 _Only Darshil (and Darshil's Claude) edits this file. Everyone reads all three STATUS files at the start of a session._
-_Last updated: 2026-12-02_
+_Last updated: 2026-12-03_
 
 ## Current task
-- Harness arms + corrected ground truth (branch darshil/harness-arms). Next: confirm the 12 lecture time ranges by watching, then Experiment C
-  on the test split. Open question: speech moments are single sentences while a human-sized answer is 20-40 s (see Notes).
+- Speech windows (branch darshil/speech-windows): migration 302 + windows built by `build_timeline`, used by `retrieve.transcripts`.
+  Next: you confirm the 12 lecture ranges (clips in `eval/data/lectures/verify/`), then Experiment C on the test split.
 
 ## Done
 - Search package: `search/retrieve.py` + `service.py`, tests with fakes (merged)
@@ -45,6 +45,12 @@ _Last updated: 2026-12-02_
   a file-name filter in `retrieve.*` SQL). Found and fixed a flaw in my own ground truth: Charades temporal spans covered a median 75% of the clip,
   so returning the whole video scored well; `eval.charades_levels` now keeps spans <= 40% of the clip (29 temporal + 40 compositional queries).
   Lecture ranges re-cut to the exact sentences (15-40 s simple/compositional, true A-to-B span for temporal); still need checking by watching.
+- Speech windows: `db/migrations/302_speech_windows.sql` (`speech_windows`: overlapping ~20 s windows, stride 10 s, with a GIN full-text index).
+  `build_timeline` rebuilds them with the timeline (so new videos get them from the READY hook; existing videos were backfilled by calling it again).
+  `retrieve.transcripts` ranks windows (falls back to single pieces if none match); `SPEECH_WINDOWS=false` restores the old behaviour.
+  Lecture smoke test, 12 queries, windows off -> on, ordered arm: temporal Recall@1 IoU0.5 0.00 -> 0.75 (mean IoU 0.03 -> 0.62; whole-video reference 0.16),
+  compositional 0.00 -> 0.25 (mean IoU 0.12 -> 0.29). Caveats: n=4 per level, times not yet verified, window size fixed a priori (20/10 s, not tuned),
+  and the queries paraphrase the transcript's own words, which favours text search.
 
 ## In progress
 -

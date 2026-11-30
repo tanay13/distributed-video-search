@@ -89,11 +89,34 @@ LIMIT %(n)s
 """
 
 
-def transcripts(conn, text: str, n: int | None = None, filename: str | None = None) -> list[tuple]:
-    """Transcript pieces matching ANY content word in `text`, best first.
+# Same query over speech WINDOWS (about 20 s of speech, migration 302) instead of single transcript pieces.
+# A window that contains several of the query's words close together outranks one that has a single word, and
+# the answer is a few sentences long rather than one.
+WINDOWS_SQL = """
+SELECT v.video_id, v.filename, w.start_sec, w.end_sec,
+       ts_rank_cd(w.search_vector, q) AS rank
+FROM speech_windows w
+JOIN videos v ON v.video_id = w.video_id,
+     (SELECT replace(plainto_tsquery('english', %(text)s)::text, '&', '|')::tsquery) AS tq(q)
+WHERE w.search_vector @@ q
+  AND (%(fn)s::text IS NULL OR v.filename = %(fn)s)
+ORDER BY rank DESC
+LIMIT %(n)s
+"""
 
-    Returns (video_id, filename, start_sec, end_sec, rank). Rank is Postgres' ts_rank_cd, so it is only
-    comparable within one query (fusion normalizes it). A query with no usable words returns [].
+
+def transcripts(conn, text: str, n: int | None = None, filename: str | None = None) -> list[tuple]:
+    """Speech matching ANY content word in `text`, best first.
+
+    Returns (video_id, filename, start_sec, end_sec, rank). With SPEECH_WINDOWS on (default) the rows are ~20 s
+    windows; if none match (or windows are not built yet) it falls back to single transcript pieces.
+    Rank is Postgres' ts_rank_cd, so it is only comparable within one query (fusion normalizes it).
+    A query with no usable words returns [].
     """
     n = settings.CANDIDATE_TRANSCRIPTS if n is None else n
-    return conn.execute(TRANSCRIPTS_SQL, {"text": text, "n": n, "fn": filename}).fetchall()
+    params = {"text": text, "n": n, "fn": filename}
+    if settings.SPEECH_WINDOWS:
+        rows = conn.execute(WINDOWS_SQL, params).fetchall()
+        if rows:
+            return rows
+    return conn.execute(TRANSCRIPTS_SQL, params).fetchall()
