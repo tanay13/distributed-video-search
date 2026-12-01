@@ -12,6 +12,7 @@ claims it again (see queue/postgres.py). A failed segment is retried until MAX_A
 before saving, a worker checks the segment is still its own (same worker_id AND same attempt), so a worker that
 was only slow, not dead, can't overwrite the new owner's work.
 """
+import signal
 import time
 
 from vsearch.common.contracts import SegmentResult, SegmentTask
@@ -83,11 +84,29 @@ def mark_failed(conn, task: SegmentTask, worker_id: str = WORKER_ID) -> str:
     return outcome
 
 
+_stopping = False
+
+
+def _request_stop(signum, frame) -> None:
+    """SIGTERM / SIGINT (docker stop, a k8s pod shutting down, Ctrl-C): finish the current segment, then exit.
+    As PID 1 in a container the process gets no default SIGTERM handler, so without this `docker stop` would wait
+    and then SIGKILL. If the segment takes longer than the grace period, the SIGKILL is still safe (lease, T1)."""
+    global _stopping
+    if _stopping:                       # second signal: stop right away
+        raise KeyboardInterrupt
+    _stopping = True
+    log("stop requested: finishing the current segment, then exiting")
+
+
 def run(video_id: str | None = None) -> None:
+    global _stopping
+    _stopping = False
+    signal.signal(signal.SIGTERM, _request_stop)
+    signal.signal(signal.SIGINT, _request_stop)
     log("started")
     embedder.load()  # load CLIP once, before taking any work
     with connect() as conn:
-        while True:
+        while not _stopping:
             task = queue.claim(conn, WORKER_ID, video_id)
             if task is None:
                 # Nothing claimable now. If others still hold segments, one of them may crash and its segment
@@ -95,7 +114,10 @@ def run(video_id: str | None = None) -> None:
                 busy = queue.in_flight(conn, video_id)
                 if settings.EXIT_WHEN_IDLE and busy == 0:
                     break
-                time.sleep(settings.POLL_SEC)
+                for _ in range(int(settings.POLL_SEC * 10)):     # short naps, so a stop request is seen quickly
+                    if _stopping:
+                        break
+                    time.sleep(0.1)
                 continue
             log(f"claimed segment {task.start_sec:.1f}s-{task.end_sec:.1f}s (attempt {task.attempt})",
                 task.video_id, task.segment_id)

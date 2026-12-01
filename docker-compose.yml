@@ -81,9 +81,63 @@ services:
     networks:
       - video_search_net
 
+  # ---------------------------------------------------------------- application (T6)
+  # Settings come from .env; the lines under `environment` point the containers at each other by service name.
+  migrate:
+    build: { context: ., dockerfile: Dockerfile.api }
+    image: vsearch-api
+    restart: 'no'
+    command: ["/app/.venv/bin/python", "scripts/migrate.py"]
+    env_file: .env
+    environment: &container_env
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      S3_ENDPOINT_URL: http://minio:9000
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks:
+      - video_search_net
+
+  api:
+    build: { context: ., dockerfile: Dockerfile.api }    # same image as migrate (second build is all cache)
+    image: vsearch-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *container_env
+      # clip_url must open in the user's browser, which reaches MinIO on the host port, not at minio:9000
+      S3_PUBLIC_ENDPOINT_URL: http://localhost:${MINIO_API_PORT:-9000}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - model_cache:/models
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    networks:
+      - video_search_net
+
+  # Scale with: docker compose up -d --scale worker=2
+  worker:
+    build: { context: ., dockerfile: Dockerfile.worker }
+    image: vsearch-worker
+    restart: unless-stopped
+    env_file: .env
+    environment: *container_env
+    volumes:
+      - model_cache:/models
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+    networks:
+      - video_search_net
+
 volumes:
   postgres_data:
   minio_data:
+  model_cache:
 
 networks:
   video_search_net:

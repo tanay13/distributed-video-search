@@ -60,7 +60,7 @@ class FakeRedis:
 def client(monkeypatch):
     monkeypatch.setattr(cache, "_client", None)
     monkeypatch.setattr(api.settings, "REDIS_URL", "")          # no cache unless a test adds one
-    monkeypatch.setattr(api.storage, "presigned_url", lambda key, exp=3600: f"http://minio/{key}?sig=x")
+    monkeypatch.setattr(api.public_urls, "presigned_url", lambda key, exp=3600: f"http://minio/{key}?sig=x")
     return TestClient(api.app)
 
 
@@ -168,3 +168,11 @@ def test_search_failure_is_a_503(client, monkeypatch):
 
     monkeypatch.setattr(api, "run_search", broken)
     assert client.post("/search", json={"query": "x"}).status_code == 503
+
+
+def test_public_urls_are_signed_for_the_public_host(monkeypatch):
+    from vsearch.api import public_urls
+    monkeypatch.setattr(public_urls, "_client", None)
+    monkeypatch.setattr(api.settings, "S3_PUBLIC_ENDPOINT_URL", "http://videos.example:9000")
+    url = public_urls.presigned_url("raw/x/original.mp4", 60)
+    assert url.startswith("http://videos.example:9000/videos/raw/x/original.mp4?") and "Signature=" in url

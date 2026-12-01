@@ -5,8 +5,9 @@ _Last updated: 2026-11-30_
 
 ## Current task
 - T1 crash recovery + retries: PR #26 open (branch `tanay/crash-recovery`).
-- T5 FastAPI: PR open (branch `tanay/api`, stacked on T1).
-- Next, in this order: T6 containers, T2 RabbitMQ, T3 Redis, T4 protobuf, T7 k8s manifests, T8 experiments.
+- T5 FastAPI: PR #27 open (branch `tanay/api`, stacked on T1).
+- T6 containers: PR open (branch `tanay/containers`, stacked on T5).
+- Next, in this order: T2 RabbitMQ, T3 Redis, T4 protobuf, T7 k8s manifests, T8 experiments.
   Also `eval/queries/tanay.jsonl` and the report section.
 
 ## Done
@@ -28,6 +29,12 @@ _Last updated: 2026-11-30_
   URLs never cached). Redis added to `docker-compose.yml`. `ingest(path, filename)` keeps the uploaded name.
   Checked: unit tests with fakes; end-to-end test (upload -> worker -> READY -> search -> clip URL -> cache hit);
   live server: search 1.04 s uncached, 0.03 s cached.
+- T6 containers (branch `tanay/containers`): `Dockerfile.api`, `Dockerfile.worker` (python:3.13-slim + ffmpeg + uv,
+  ~4 GB each because both need torch), compose services `migrate` (one-shot), `api`, `worker` (`--scale worker=N`),
+  `model_cache` volume. `S3_PUBLIC_ENDPOINT_URL` so clip URLs are signed for the browser's address. Worker handles
+  SIGTERM (finishes its segment, then exits). `scripts/e2e_demo.sh`. Checked: 2 worker containers indexed a demo
+  video in parallel, search found the red section at 0-12 s, clip URL opened from the host; `docker stop` mid-segment
+  finished the segment and exited in 9 s.
 
 ## In progress
 -
@@ -50,6 +57,8 @@ _Last updated: 2026-11-30_
 ## Notes for teammates
 - everyone: after T1, a worker no longer exits while other segments are `PROCESSING`; it waits until they finish or
   their lease runs out. A video whose segment fails 3 times is now `FAILED` (it used to stay `INDEXING`).
+- everyone: `scripts/e2e_demo.sh` builds and runs the whole stack in containers. `docker compose up -d` without
+  `--build` still works for just the services; add `postgres minio minio-init redis` to start only those.
 - everyone: `docker compose up -d` now also starts Redis (port 6379). Run the API with `uv run python -m vsearch.api`.
 - everyone: `kill` on `uv run python -m ...` only kills the `uv` wrapper. Use `.venv/bin/python -m ...` when you need
   signals to reach the worker.
