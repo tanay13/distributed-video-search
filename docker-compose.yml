@@ -44,6 +44,42 @@ services:
     networks:
       - video_search_net
 
+  # Search result cache (T5); claims + job progress come with T3.
+  redis:
+    image: redis:8.2-alpine
+    restart: unless-stopped
+    command: redis-server --save "" --appendonly no   # cache only: nothing needs to survive a restart
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - video_search_net
+
+  # Segment task queue (T2). Management UI: http://localhost:15672 (user/password below).
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-vsearch}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-vsearch_dev}
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks:
+      - video_search_net
+
   minio-init:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     restart: 'no'
@@ -66,9 +102,68 @@ services:
     networks:
       - video_search_net
 
+  # ---------------------------------------------------------------- application (T6)
+  # Settings come from .env; the lines under `environment` point the containers at each other by service name.
+  migrate:
+    build: { context: ., dockerfile: Dockerfile.api }
+    image: vsearch-api
+    restart: 'no'
+    command: ["/app/.venv/bin/python", "scripts/migrate.py"]
+    env_file: .env
+    environment: &container_env
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      S3_ENDPOINT_URL: http://minio:9000
+      REDIS_URL: redis://redis:6379/0
+      QUEUE_BACKEND: rabbitmq
+      AMQP_URL: amqp://${RABBITMQ_USER:-vsearch}:${RABBITMQ_PASSWORD:-vsearch_dev}@rabbitmq:5672/%2F
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks:
+      - video_search_net
+
+  api:
+    build: { context: ., dockerfile: Dockerfile.api }    # same image as migrate (second build is all cache)
+    image: vsearch-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *container_env
+      # clip_url must open in the user's browser, which reaches MinIO on the host port, not at minio:9000
+      S3_PUBLIC_ENDPOINT_URL: http://localhost:${MINIO_API_PORT:-9000}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - model_cache:/models
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    networks:
+      - video_search_net
+
+  # Scale with: docker compose up -d --scale worker=2
+  worker:
+    build: { context: ., dockerfile: Dockerfile.worker }
+    image: vsearch-worker
+    restart: unless-stopped
+    env_file: .env
+    environment: *container_env
+    volumes:
+      - model_cache:/models
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    networks:
+      - video_search_net
+
 volumes:
   postgres_data:
   minio_data:
+  model_cache:
+  rabbitmq_data:
 
 networks:
   video_search_net:
