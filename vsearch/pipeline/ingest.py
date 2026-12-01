@@ -6,7 +6,8 @@ What it does (this is what POST /videos will do later):
   1. get the video duration with ffprobe
   2. upload the file to MinIO at raw/{video_id}/original.mp4
   3. insert one row in `videos` and N PENDING rows in `segments`
-Workers then pick up the PENDING segments (vsearch.pipeline.worker).
+  4. with QUEUE_BACKEND=rabbitmq: publish one message per segment (T2)
+Workers then pick up the segments (vsearch.pipeline.worker).
 """
 import json
 import subprocess
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from vsearch import indexing
 from vsearch.common import storage
+from vsearch.common.contracts import SegmentTask
 from vsearch.common.config import settings
 from vsearch.common.db import connect
 from vsearch.pipeline import settings as pipeline_settings
@@ -46,10 +48,12 @@ def make_segments(duration: float, seg_len: float, overlap: float) -> list[tuple
         start += step
 
 
-def ingest(path: str) -> str:
+def ingest(path: str, filename: str | None = None) -> str:
+    """Register the video at `path`. `filename` is the name users see (the API passes the uploaded file's name,
+    since `path` is then a temp file); default: the name of `path`."""
     video_id = str(uuid.uuid4())
-    filename = Path(path).name
-    object_key = f"raw/{video_id}/original{Path(path).suffix.lower()}"
+    filename = filename or Path(path).name
+    object_key = f"raw/{video_id}/original{Path(filename).suffix.lower() or '.mp4'}"
 
     duration = probe_duration(path)
     segments = make_segments(duration, pipeline_settings.SEGMENT_SEC, pipeline_settings.SEGMENT_OVERLAP_SEC)
@@ -71,10 +75,27 @@ def ingest(path: str) -> str:
                 [(video_id, i, s, e) for i, (s, e) in enumerate(segments)],
             )
 
+    if pipeline_settings.QUEUE_BACKEND == "rabbitmq":
+        publish_or_undo(video_id, [SegmentTask(video_id, i, s, e, object_key, 0, config_version)
+                                   for i, (s, e) in enumerate(segments)])
+
     print(f"video_id={video_id}  segments={len(segments)}  config_version={config_version}")
     for i, (s, e) in enumerate(segments):
         print(f"  segment {i}: {s:7.2f}s -> {e:7.2f}s  PENDING")
     return video_id
+
+
+def publish_or_undo(video_id: str, tasks: list[SegmentTask]) -> None:
+    """Publish the segments' messages AFTER the rows are committed (a worker that gets a message must find its row).
+    If RabbitMQ refuses them (queue full), delete the video again and re-raise: the upload is rejected as a whole.
+    Messages already published for it then name a missing segment, and workers drop them."""
+    from vsearch.pipeline.queue import rabbitmq
+    try:
+        rabbitmq.publish(tasks)
+    except Exception:
+        with connect() as conn:
+            conn.execute("DELETE FROM videos WHERE video_id = %s", (video_id,))
+        raise
 
 
 if __name__ == "__main__":
