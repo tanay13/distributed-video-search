@@ -18,4 +18,15 @@ MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS", "3"))
 POLL_SEC = float(os.getenv("POLL_SEC", "5"))
 # true: exit once nothing is left to do (local runs, experiments). false: wait for new work forever (k8s pods).
 EXIT_WHEN_IDLE = os.getenv("EXIT_WHEN_IDLE", "true").lower() in ("1", "true", "yes")
-# Coming with T2: QUEUE_BACKEND=postgres|rabbitmq.
+
+# --- queue backend (T2)
+# postgres: the segments table is the queue (no extra service; good for tests and quick local runs).
+# rabbitmq: ingest publishes one message per segment; workers consume them (docker compose sets this).
+QUEUE_BACKEND = os.getenv("QUEUE_BACKEND", "postgres")
+AMQP_URL = os.getenv("AMQP_URL", "amqp://vsearch:vsearch_dev@localhost:5672/%2F")
+QUEUE_NAME = os.getenv("QUEUE_NAME", "segment_tasks")
+DLQ_NAME = os.getenv("DLQ_NAME", "segment_tasks_dlq")
+# Upper bound on waiting messages. When full, RabbitMQ refuses new ones (reject-publish) and ingest fails with
+# "queue full" instead of letting a burst of uploads pile up without limit.
+QUEUE_MAX_LENGTH = int(os.getenv("QUEUE_MAX_LENGTH", "10000"))
+PREFETCH = int(os.getenv("PREFETCH", "1"))             # unacknowledged messages a worker may hold at once

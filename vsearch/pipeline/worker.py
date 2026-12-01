@@ -23,7 +23,9 @@ from vsearch.indexing.process import process_segment
 from vsearch.models import embedder
 from vsearch.pipeline import settings
 from vsearch.pipeline.hooks import on_video_ready
+from vsearch.pipeline.queue import messages as rabbit_messages
 from vsearch.pipeline.queue import postgres as queue
+from vsearch.pipeline.queue import rabbitmq
 
 
 class LostLease(Exception):
@@ -98,42 +100,127 @@ def _request_stop(signum, frame) -> None:
     log("stop requested: finishing the current segment, then exiting")
 
 
+def handle(conn, task: SegmentTask) -> str:
+    """Index one claimed segment and save it. Returns what happened, which the RabbitMQ loop turns into ack / nack:
+      'done'      saved, segment DONE                                   -> ack
+      'lost'      re-claimed by another worker meanwhile, result dropped -> ack (the new owner has its own message)
+      'retry'     failed, another attempt is allowed                    -> nack + requeue
+      'gave up'   failed on the last attempt, segment + video FAILED     -> nack, no requeue (dead-letter queue)
+      'not ours'  failed, but it had been re-claimed meanwhile           -> ack
+    """
+    log(f"claimed segment {task.start_sec:.1f}s-{task.end_sec:.1f}s (attempt {task.attempt})",
+        task.video_id, task.segment_id)
+    try:
+        result = process_segment(task)
+        log(f"indexed {result.stats}", task.video_id, task.segment_id)
+        ready = finish_segment(conn, task, result)
+        log(f"DONE, saved {len(result.frames)} frame embeddings"
+            + (" | video READY" if ready else ""), task.video_id, task.segment_id)
+        return "done"
+    except LostLease as e:
+        log(f"DROPPED: {e}", task.video_id, task.segment_id)
+        return "lost"
+    except Exception as e:
+        outcome = mark_failed(conn, task)
+        log(f"FAILED ({outcome}, attempt {task.attempt}/{settings.MAX_ATTEMPTS}): {e!r}",
+            task.video_id, task.segment_id)
+        return outcome
+
+
+def _nap(seconds: float) -> None:
+    for _ in range(int(seconds * 10)):     # short naps, so a stop request is seen quickly
+        if _stopping:
+            return
+        time.sleep(0.1)
+
+
+def _run_postgres(conn, video_id: str | None) -> None:
+    """The segments table is the queue: claim the oldest claimable segment (T1 rules), handle it, repeat."""
+    while not _stopping:
+        task = queue.claim(conn, WORKER_ID, video_id)
+        if task is None:
+            # Nothing claimable now. If others still hold segments, one of them may crash and its segment
+            # becomes claimable when the lease runs out, so keep checking. Otherwise all work is finished.
+            if settings.EXIT_WHEN_IDLE and queue.in_flight(conn, video_id) == 0:
+                return
+            _nap(settings.POLL_SEC)
+            continue
+        handle(conn, task)
+
+
+ACK = {"done": "ack", "lost": "ack", "not ours": "ack", "skip": "ack", "retry": "requeue", "gave up": "dead-letter"}
+
+
+def _deliver(conn, body: bytes) -> str:
+    """One RabbitMQ message: claim its segment in Postgres, then handle it. Returns a key of ACK."""
+    msg = rabbit_messages.decode(body)
+    claimed = queue.claim_segment(conn, WORKER_ID, msg.video_id, msg.segment_id)
+    if isinstance(claimed, str):           # 'done' (duplicate message), 'missing' (video deleted), 'gave up'
+        log(f"message skipped: segment is {claimed}", msg.video_id, msg.segment_id)
+        return "gave up" if claimed == "gave up" else "skip"
+    return handle(conn, claimed)
+
+
+def _run_rabbitmq(conn, video_id: str | None) -> None:
+    """Consume segment_tasks with prefetch 1. The ack goes out only after the segment's transaction committed.
+
+    pika's BlockingConnection must keep answering RabbitMQ's heartbeats, or RabbitMQ closes the connection and gives
+    the message to another worker while we are still indexing. So the work runs in a helper thread and this thread
+    keeps the connection alive (process_data_events) until it finishes. Only this thread touches the channel."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    connection = rabbitmq.connect()
+    channel = connection.channel()
+    rabbitmq.declare(channel)
+    channel.basic_qos(prefetch_count=settings.PREFETCH)
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        for method, _props, body in channel.consume(settings.QUEUE_NAME, inactivity_timeout=1):
+            if method is None:             # no message for 1 s
+                if _stopping:
+                    break
+                waiting = channel.queue_declare(settings.QUEUE_NAME, passive=True).method.message_count
+                if settings.EXIT_WHEN_IDLE and waiting == 0 and queue.in_flight(conn) == 0:
+                    break
+                continue
+            job = pool.submit(_deliver, conn, body)
+            while not job.done():
+                connection.process_data_events(time_limit=1)
+            try:
+                action = ACK[job.result()]
+            except Exception as e:         # DB unreachable etc.: let another worker try
+                log(f"could not handle message: {e!r}")
+                action = "requeue"
+            if action == "ack":
+                channel.basic_ack(method.delivery_tag)
+            else:
+                channel.basic_nack(method.delivery_tag, requeue=(action == "requeue"))
+            if _stopping:
+                break
+    finally:
+        try:
+            channel.cancel()               # unacked messages (none, normally) go back to the queue
+            connection.close()
+        except Exception:
+            pass
+        pool.shutdown()
+
+
 def run(video_id: str | None = None) -> None:
     global _stopping
     _stopping = False
     signal.signal(signal.SIGTERM, _request_stop)
     signal.signal(signal.SIGINT, _request_stop)
-    log("started")
+    log(f"started (queue: {settings.QUEUE_BACKEND})")
     embedder.load()  # load CLIP once, before taking any work
     with connect() as conn:
-        while not _stopping:
-            task = queue.claim(conn, WORKER_ID, video_id)
-            if task is None:
-                # Nothing claimable now. If others still hold segments, one of them may crash and its segment
-                # becomes claimable when the lease runs out, so keep checking. Otherwise all work is finished.
-                busy = queue.in_flight(conn, video_id)
-                if settings.EXIT_WHEN_IDLE and busy == 0:
-                    break
-                for _ in range(int(settings.POLL_SEC * 10)):     # short naps, so a stop request is seen quickly
-                    if _stopping:
-                        break
-                    time.sleep(0.1)
-                continue
-            log(f"claimed segment {task.start_sec:.1f}s-{task.end_sec:.1f}s (attempt {task.attempt})",
-                task.video_id, task.segment_id)
-            try:
-                result = process_segment(task)
-                log(f"indexed {result.stats}", task.video_id, task.segment_id)
-                ready = finish_segment(conn, task, result)
-                log(f"DONE, saved {len(result.frames)} frame embeddings"
-                    + (" | video READY" if ready else ""), task.video_id, task.segment_id)
-            except LostLease as e:
-                log(f"DROPPED: {e}", task.video_id, task.segment_id)
-            except Exception as e:
-                outcome = mark_failed(conn, task)
-                log(f"FAILED ({outcome}, attempt {task.attempt}/{settings.MAX_ATTEMPTS}): {e!r}",
-                    task.video_id, task.segment_id)
-    log("nothing left to do, exiting")
+        if settings.QUEUE_BACKEND == "rabbitmq":
+            if video_id:
+                raise ValueError("video_id filtering only works with QUEUE_BACKEND=postgres")
+            _run_rabbitmq(conn, video_id)
+        else:
+            _run_postgres(conn, video_id)
+    log("nothing left to do, exiting" if not _stopping else "stopped")
 
 
 if __name__ == "__main__":

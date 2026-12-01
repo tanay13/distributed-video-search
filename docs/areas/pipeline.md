@@ -59,6 +59,24 @@ scene cuts, 3 scenes and timeline row, status READY.
 Gotcha: `kill` on `uv run python -m ...` kills the `uv` wrapper, not the worker it started. Run the worker with
 `.venv/bin/python -m vsearch.pipeline.worker` (or `exec` it in a container) when signals must reach it.
 
+## RabbitMQ queue (T2)
+
+`QUEUE_BACKEND=rabbitmq` (set in docker compose; local `uv run` defaults to `postgres`, the segments table as queue).
+
+- `ingest` commits the rows, then publishes one persistent message per segment (publisher confirms). The message is
+  a pointer: `video_id`, `segment_id`, times, `object_key`, `config_version`. If the queue is full
+  (`QUEUE_MAX_LENGTH`, `reject-publish`) the video is deleted again and the API answers `503` + `Retry-After`.
+- Workers consume with prefetch 1, claim the segment row in Postgres (attempt + 1, fences an older owner), index,
+  commit, and only then ack. Outcomes: done/duplicate → ack; failed with attempts left → requeue; failed on the last
+  attempt → reject → `segment_tasks_dlq`.
+- A worker that dies loses its connection, and RabbitMQ redelivers its message to another worker right away (no
+  lease wait). Indexing runs in a helper thread so the connection keeps answering heartbeats.
+- `python -m vsearch.pipeline.requeue [--video ID]` republishes segments that still need work, if Postgres and the
+  queue ever disagree. Management UI: http://localhost:15672 (`vsearch` / `vsearch_dev` by default).
+
+Checked in containers: 2 workers split a 4-segment video; a poison segment (missing file) failed 3 times, landed in
+`segment_tasks_dlq`, and its video shows FAILED.
+
 ## HTTP API (T5)
 
 `vsearch/api/app.py`, a thin FastAPI layer over ingest, the `segments` table and Darshil's `search()`.

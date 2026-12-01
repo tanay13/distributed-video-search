@@ -59,6 +59,27 @@ services:
     networks:
       - video_search_net
 
+  # Segment task queue (T2). Management UI: http://localhost:15672 (user/password below).
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-vsearch}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-vsearch_dev}
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks:
+      - video_search_net
+
   minio-init:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     restart: 'no'
@@ -94,6 +115,8 @@ services:
       POSTGRES_PORT: "5432"
       S3_ENDPOINT_URL: http://minio:9000
       REDIS_URL: redis://redis:6379/0
+      QUEUE_BACKEND: rabbitmq
+      AMQP_URL: amqp://${RABBITMQ_USER:-vsearch}:${RABBITMQ_PASSWORD:-vsearch_dev}@rabbitmq:5672/%2F
     depends_on:
       postgres: { condition: service_healthy }
     networks:
@@ -116,6 +139,7 @@ services:
       migrate: { condition: service_completed_successfully }
       minio-init: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     networks:
       - video_search_net
 
@@ -131,6 +155,7 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       minio-init: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
     networks:
       - video_search_net
 
@@ -138,6 +163,7 @@ volumes:
   postgres_data:
   minio_data:
   model_cache:
+  rabbitmq_data:
 
 networks:
   video_search_net:
