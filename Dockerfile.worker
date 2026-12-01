@@ -1,0 +1,25 @@
+# Worker image: claims segments and indexes them (ffmpeg, CLIP, Whisper, PySceneDetect).
+#   docker build -f Dockerfile.worker -t vsearch-worker .
+# Models (CLIP ~600 MB, Whisper small ~460 MB) download on first use into $HF_HOME; mount a volume there so
+# they survive restarts. On a CUDA node, torch and faster-whisper use the GPU automatically.
+FROM python:3.13-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /usr/local/bin/uv
+
+WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1 HF_HOME=/models
+
+# Dependencies first (cached unless pyproject.toml / uv.lock change), then the code.
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
+COPY vsearch ./vsearch
+COPY scripts ./scripts
+COPY db ./db
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
+
+# Wait for new work forever (a pod/container is long-lived), instead of exiting when the queue is empty.
+ENV EXIT_WHEN_IDLE=false
+# Exec form, python directly (not `uv run`): SIGTERM / SIGKILL reach the worker itself.
+CMD ["/app/.venv/bin/python", "-m", "vsearch.pipeline.worker"]

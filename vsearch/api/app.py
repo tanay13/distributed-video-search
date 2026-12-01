@@ -22,7 +22,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from vsearch.api import cache, settings
+from vsearch.api import cache, public_urls, settings
 from vsearch.common import storage
 from vsearch.common.db import connect
 from vsearch.pipeline.ingest import ingest
@@ -150,7 +150,7 @@ def with_clip_urls(moments) -> list[MomentOut]:
     out = []
     for m in moments:
         key = keys.get(str(m.video_id))
-        url = (f"{storage.presigned_url(key, settings.CLIP_URL_EXPIRES_SEC)}#t={m.start_sec:.1f},{m.end_sec:.1f}"
+        url = (f"{public_urls.presigned_url(key, settings.CLIP_URL_EXPIRES_SEC)}#t={m.start_sec:.1f},{m.end_sec:.1f}"
                if key else None)
         out.append(MomentOut(video_id=str(m.video_id), filename=m.filename, start_sec=m.start_sec,
                              end_sec=m.end_sec, score=round(float(m.score), 4), clip_url=url))

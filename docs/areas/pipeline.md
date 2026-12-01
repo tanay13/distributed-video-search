@@ -90,6 +90,35 @@ curl localhost:8000/videos/<video_id>/status
 curl -X POST localhost:8000/search -H 'content-type: application/json' -d '{"query": "red car", "top_k": 5}'
 ```
 
+## Containers (T6)
+
+`docker compose up --build` runs the whole stack:
+
+| Service | Image | What it does |
+|---|---|---|
+| `postgres`, `minio`, `minio-init`, `redis` | upstream | storage, bucket creation, cache |
+| `migrate` | `vsearch-api` | runs `scripts/migrate.py` once, then exits; `api` and `worker` wait for it |
+| `api` | `Dockerfile.api` | FastAPI on `localhost:${API_PORT:-8000}` |
+| `worker` | `Dockerfile.worker` | `EXIT_WHEN_IDLE=false`: waits for work forever. `--scale worker=N` runs N |
+
+- **Both images contain torch.** The API embeds query text with the same CLIP model as the frames, so it can't be
+  a light image. Both also have ffmpeg (ingest runs ffprobe on uploads).
+- **Models** download on first use into the `model_cache` volume (`HF_HOME=/models`), shared by api and workers,
+  so they download once and survive rebuilds.
+- **Addresses.** Containers reach each other by service name (`postgres:5432`, `minio:9000`, `redis:6379`), set
+  under `environment` in compose; everything else comes from `.env`. `S3_PUBLIC_ENDPOINT_URL` makes the API sign
+  `clip_url`s for `localhost:9000`, the address a browser can reach (a signature covers the host, so a URL signed for
+  `minio:9000` can't just be rewritten).
+- **Signals.** Each image starts Python directly in exec form, not via `uv run`, so `docker stop` / `kill` reach the
+  process (see the T1 gotcha).
+
+```bash
+scripts/e2e_demo.sh                    # build, start, upload a generated video, wait for READY, search
+WORKERS=2 scripts/e2e_demo.sh lecture.mp4 "where does he explain big O notation"
+docker compose logs -f worker          # follow the workers
+docker compose down                    # stop (add -v to also delete the data and model volumes)
+```
+
 ## Settings
 
 Pipeline settings are in `vsearch/pipeline/settings.py`, API settings in `vsearch/api/settings.py`, all read from
@@ -106,6 +135,8 @@ env vars or `.env`.
 | `REDIS_URL` | `redis://localhost:6379/0` | search cache; empty = no cache |
 | `SEARCH_CACHE_SEC` | `60` | how long a cached search result lives |
 | `CLIP_URL_EXPIRES_SEC` | `3600` | lifetime of a presigned `clip_url` |
+| `S3_PUBLIC_ENDPOINT_URL` | empty | MinIO address a browser can reach, for `clip_url` (compose sets it) |
+| `API_PORT` | `8000` | host port of the API container |
 | `MAX_UPLOAD_MB` | `2048` | larger uploads get `413` |
 | `MAX_TOP_K` | `50` | upper bound for `top_k` |
 | `PRELOAD_MODEL` | `true` | load CLIP when the API starts |
