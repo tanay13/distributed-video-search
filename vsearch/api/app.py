@@ -106,6 +106,11 @@ def upload_video(file: UploadFile = File(...)) -> UploadOut:
             video_id = ingest(str(path), filename)
         except subprocess.CalledProcessError:
             raise HTTPException(400, "ffprobe could not read this file as a video")
+        except Exception as e:
+            if type(e).__name__ == "QueueFull":        # RabbitMQ is at its limit: back-pressure to the client
+                raise HTTPException(503, "the indexing queue is full, try again later",
+                                    headers={"Retry-After": "30"})
+            raise
     return UploadOut(video_id=video_id, filename=filename)
 
 

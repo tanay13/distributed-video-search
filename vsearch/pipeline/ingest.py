@@ -6,7 +6,8 @@ What it does (this is what POST /videos will do later):
   1. get the video duration with ffprobe
   2. upload the file to MinIO at raw/{video_id}/original.mp4
   3. insert one row in `videos` and N PENDING rows in `segments`
-Workers then pick up the PENDING segments (vsearch.pipeline.worker).
+  4. with QUEUE_BACKEND=rabbitmq: publish one message per segment (T2)
+Workers then pick up the segments (vsearch.pipeline.worker).
 """
 import json
 import subprocess
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from vsearch import indexing
 from vsearch.common import storage
+from vsearch.common.contracts import SegmentTask
 from vsearch.common.config import settings
 from vsearch.common.db import connect
 from vsearch.pipeline import settings as pipeline_settings
@@ -73,10 +75,27 @@ def ingest(path: str, filename: str | None = None) -> str:
                 [(video_id, i, s, e) for i, (s, e) in enumerate(segments)],
             )
 
+    if pipeline_settings.QUEUE_BACKEND == "rabbitmq":
+        publish_or_undo(video_id, [SegmentTask(video_id, i, s, e, object_key, 0, config_version)
+                                   for i, (s, e) in enumerate(segments)])
+
     print(f"video_id={video_id}  segments={len(segments)}  config_version={config_version}")
     for i, (s, e) in enumerate(segments):
         print(f"  segment {i}: {s:7.2f}s -> {e:7.2f}s  PENDING")
     return video_id
+
+
+def publish_or_undo(video_id: str, tasks: list[SegmentTask]) -> None:
+    """Publish the segments' messages AFTER the rows are committed (a worker that gets a message must find its row).
+    If RabbitMQ refuses them (queue full), delete the video again and re-raise: the upload is rejected as a whole.
+    Messages already published for it then name a missing segment, and workers drop them."""
+    from vsearch.pipeline.queue import rabbitmq
+    try:
+        rabbitmq.publish(tasks)
+    except Exception:
+        with connect() as conn:
+            conn.execute("DELETE FROM videos WHERE video_id = %s", (video_id,))
+        raise
 
 
 if __name__ == "__main__":

@@ -6,8 +6,9 @@ _Last updated: 2026-11-30_
 ## Current task
 - T1 crash recovery + retries: PR #26 open (branch `tanay/crash-recovery`).
 - T5 FastAPI: PR #27 open (branch `tanay/api`, stacked on T1).
-- T6 containers: PR open (branch `tanay/containers`, stacked on T5).
-- Next, in this order: T2 RabbitMQ, T3 Redis, T4 protobuf, T7 k8s manifests, T8 experiments.
+- T6 containers: PR #28 open (branch `tanay/containers`, stacked on T5).
+- T2 RabbitMQ: PR open (branch `tanay/rabbitmq`, stacked on T6).
+- Focus now: a working demo for the presentation. T3 (Redis claims), T4 (protobuf), T7 (k8s), T8 are on hold.
   Also `eval/queries/tanay.jsonl` and the report section.
 
 ## Done
@@ -35,6 +36,10 @@ _Last updated: 2026-11-30_
   SIGTERM (finishes its segment, then exits). `scripts/e2e_demo.sh`. Checked: 2 worker containers indexed a demo
   video in parallel, search found the red section at 0-12 s, clip URL opened from the host; `docker stop` mid-segment
   finished the segment and exited in 9 s.
+- T2 RabbitMQ (branch `tanay/rabbitmq`): `segment_tasks` (durable, max length + reject-publish, dead-letters to
+  `segment_tasks_dlq`), publish after commit with confirms, prefetch 1, ack after commit, Postgres claim per message,
+  `QUEUE_BACKEND=postgres|rabbitmq`, `python -m vsearch.pipeline.requeue`. Checked: 2 worker containers drained a
+  video; a poison segment reached the DLQ after 3 attempts.
 
 ## In progress
 -
