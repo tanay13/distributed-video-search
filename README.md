@@ -2,6 +2,8 @@
 
 **Team:** Tanay Raj, Aditya Gupta, Darshil Anish Shah
 
+**Video Link:** https://youtu.be/fcFqwr2wwvo
+
 A service where users upload large video collections and search them in plain English, including queries that describe a *sequence* of events. Instead of returning a single matching frame, it returns the **video, start time and end time** of the matching moment.
 
 > Example queries
