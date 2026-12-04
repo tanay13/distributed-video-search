@@ -1,155 +1,179 @@
 # A Distributed Video Search Service
 
-**Team:** Tanay Raj, Aditya Gupta, Darshil Anish Shah
+**Team:** Tanay Raj, Aditya Gupta, Darshil Anish Shah · Datacenter Scale Computing, CU Boulder, December 2026
 
-**Video Link:** https://youtu.be/fcFqwr2wwvo
+**Demo video:** https://youtu.be/fcFqwr2wwvo · **Live demo runbook:** https://claude.ai/artifact/JRwaZRCgE4R8Xgf1RLVSJ9
 
-A service where users upload large video collections and search them in plain English, including queries that describe a *sequence* of events. Instead of returning a single matching frame, it returns the **video, start time and end time** of the matching moment.
+Upload videos and search them in plain English. Results are **moments**, not single frames: a video, a start time,
+an end time, and a link that plays just that part. Search uses both what is **shown** (CLIP image embeddings) and
+what is **said** (Whisper transcripts). It can also check that several events happen **in order**.
 
 > Example queries
-> - Simple: `red car`
-> - Compositional: `person gets out of a red car`
-> - Temporal: `person gets out of a red car and then enters a building`
+> - Picture: `a butterfly`
+> - Speech: `where does he talk about students sharing a birthday`
+> - Picture + speech: `an old man looking at a brain, this is pretty freaky`
+> - Ordered events: `person gets out of a red car and then enters a building`
 
-This README is the working spec for the build. It follows our project proposal. Anything marked **(proposed)** is a default we chose so we can start coding, and the team can change it as we learn more.
+The whole system runs on one machine with Docker Compose: an API, any number of worker containers, PostgreSQL +
+pgvector, MinIO (S3), RabbitMQ and Redis. To run it, see [How to run](#7-how-to-run).
 
 ---
 
 ## Table of contents
 
-1. [Goals](#1-goals)
+1. [What it does](#1-what-it-does)
 2. [Architecture](#2-architecture)
-3. [Tech stack](#3-tech-stack)
+3. [Tech stack and course components](#3-tech-stack-and-course-components)
 4. [How it works](#4-how-it-works)
-5. [Interfaces and data (proposed)](#5-interfaces-and-data-proposed)
-6. [Repository layout (proposed)](#6-repository-layout-proposed)
-7. [Local development](#7-local-development)
-8. [Debugging and testing](#8-debugging-and-testing)
-9. [Evaluation plan](#9-evaluation-plan)
-10. [Plan, work split and checklist](#10-plan-work-split-and-checklist)
-11. [Stretch goals and risks](#11-stretch-goals-and-risks)
-12. [Team conventions](#12-team-conventions)
+5. [API](#5-api)
+6. [Repository layout](#6-repository-layout)
+7. [How to run](#7-how-to-run)
+8. [Results](#8-results)
+9. [Limits and changes from the proposal](#9-limits-and-changes-from-the-proposal)
+10. [Team, ownership and docs](#10-team-ownership-and-docs)
 
 ---
 
-## 1. Goals
+## 1. What it does
 
-1. **Smarter indexing.** Decide how closely to look at each part of a video with a simple, deterministic rule based on how much the picture changes. A static slide needs few samples, a car chase needs many. We measure how much compute and storage this saves versus fixed-rate sampling without hurting search accuracy.
-2. **Searching for sequences.** An LLM breaks a query into ordered events. The system finds matches for each event and keeps only those that happen in the right order and close together in time. We compare this with ordinary frame-by-frame search.
-3. **A pipeline that scales and recovers.** Videos are cut into segments processed in parallel by worker pods. We measure throughput with 1, 2 and 4 workers and show that killing a worker mid-job does not lose or duplicate work.
-
-**Out of scope:** training new models (we use pretrained CLIP and Whisper), and anything in the [stretch goals](#11-stretch-goals-and-risks) list unless the core is finished.
-
----
+- **Upload and index in the background.** `POST /videos` stores the file in S3 (MinIO), cuts it into 30-second
+  segments that overlap by 2 s, and puts one message per segment on RabbitMQ. Workers pick up segments in parallel.
+- **Index pictures, speech and scenes.** For each segment a worker samples frames and embeds them with CLIP. It
+  transcribes the audio with Whisper and detects scene cuts with PySceneDetect. When a video's last segment
+  finishes, the video gets scenes and a timeline.
+- **Search in plain English.** A query is matched against frames (coarse to fine: best scenes first, then frames
+  inside them) and against 20-second speech windows. The two scores are fused per moment.
+- **Ordered events.** An optional LLM planner (Claude) splits a query into events with "A before B within N
+  seconds" relations. A temporal reranker then keeps only chains of matches in the right order and close together.
+  Without an API key every query is treated as a single event.
+- **Survive failures.** A worker acknowledges its message only after the results are committed. If it dies,
+  RabbitMQ redelivers the message to another worker. An attempt counter in Postgres stops a slow, half-dead worker
+  from overwriting newer results. A segment that fails 3 times goes to a dead-letter queue.
+- **Cache searches.** Repeated searches are answered from Redis for 60 s. Playback links are signed fresh on every
+  response.
 
 ## 2. Architecture
 
-![System architecture](architecture.png)
+As built:
 
-Uploads flow through the top half of the diagram, searches through the bottom half. Numbers 1 to 7 in the diagram match the steps in [How it works](#4-how-it-works).
+```text
+                       ┌──────────── upload path ─────────────┐
+ user ──HTTP──> FastAPI (api)                                  │
+   ▲              │  1. file ──────────────────> MinIO (S3)    │   raw/<video_id>/original.mp4
+   │              │  2. rows (video, segments) ─> PostgreSQL   │
+   │              │  3. one message per segment > RabbitMQ ────┼──> worker × N
+   │              │                               segment_tasks│      claim row in Postgres (attempt + 1)
+   │              │                               _dlq         │      ffmpeg reads only its segment from S3
+   │              │                                            │      frames -> CLIP, audio -> Whisper, scene cuts
+   │              │                                            │      ONE transaction: save rows + segment DONE
+   │              │                                            │      last segment -> scenes + timeline, video READY
+   │              │                                            │      then ack the message
+   │              └──────────── search path ───────────────────┘
+   │              4. Redis cache? ── hit ──> answer
+   │              5. planner (Claude, optional) -> ordered events
+   │              6. per event: pgvector frame search + speech full-text search, fused
+   │              7. one event: group hits into moments / several: temporal reranker
+   └──────────── ranked moments + presigned clip_url (#t=start,end)
+```
 
-Everything runs in Docker containers on a small Kubernetes cluster on Google Cloud: a CPU node for the API, queue, Redis and PostgreSQL, and one GPU node (T4 class) for the speech and vision models.
+`architecture.png` is the diagram from our **proposal** (Kubernetes on Google Cloud, gRPC, Redis claims). We
+simplified those parts. See [section 9](#9-limits-and-changes-from-the-proposal).
 
----
+## 3. Tech stack and course components
 
-## 3. Tech stack
-
-| Component | Technology | Purpose |
+| Component | What we use | Purpose |
 |---|---|---|
-| API | FastAPI (REST), gRPC | Upload, search and job status for users; gRPC between services |
-| Message encoding | Protocol Buffers, JSON | Typed task messages between services; JSON for the web API |
-| Message queue | RabbitMQ | Holds video segments waiting for workers, redelivers after failures |
-| Key-value store | Redis | Job progress, search cache, short-lived segment claims (locking) |
-| Object storage | S3 or GCS (MinIO locally) | Raw videos and extracted clips |
-| Workers | Python, ffmpeg, PySceneDetect | Segmenting, scene detection, frame selection |
-| ML models | CLIP (open_clip), Whisper | Frame embeddings, speech-to-text |
-| Database | PostgreSQL + pgvector | Jobs, transcripts, timelines, embeddings, similarity search |
-| Query planner | LLM API with rule-based fallback | Turns a query into an ordered list of events |
-| Containers | Docker, Kubernetes | Run everything; worker pod count is set by hand |
+| API | FastAPI (REST), interactive docs at `/docs` | Upload, status, search, health |
+| Message encoding | JSON | Queue messages and API responses |
+| Message queue | RabbitMQ 4.1 | Segment tasks, manual acks, size limit, dead-letter queue |
+| Key-value store | Redis 8 | Search result cache (60 s TTL) |
+| Object storage | MinIO (S3 API) | Uploaded videos; clip links are presigned S3 URLs |
+| Database | PostgreSQL 17 + pgvector | Videos, segments (the job record), frames, scenes, transcripts, timeline, HNSW and GIN indexes |
+| Workers | Python 3.13, ffmpeg, PySceneDetect | Segment processing |
+| Models | OpenCLIP ViT-B-32 (laion2b_s34b_b79k), faster-whisper `small` | 512-dim frame embeddings, speech to text |
+| Query planner | Claude via the Anthropic API, with a one-event fallback | Query to ordered events |
+| Containers | Docker, Docker Compose | Run everything; `--scale worker=N` |
 
-Course technology categories covered: message encoding, API interfaces, message queue, key-value store, distributed locking (Redis keys with expiry), database, containers, storage.
-
----
+Course categories covered (7 of 9): message encoding, API interfaces, message queue, database, key-value store,
+containers, storage. We have no separate lock manager: Postgres row locks, leases and attempt numbers protect each
+segment. Software-defined networking is not used.
 
 ## 4. How it works
 
-### 4.1 Indexing a video (steps 1 to 4)
+### 4.1 Indexing
 
-1. **Upload.** The user uploads a video through the API. It is saved in object storage, the job is recorded in PostgreSQL, and the video is divided into short segments. Neighboring segments overlap by a few seconds so an event near a cut is not missed.
-2. **Queue.** Each segment becomes a small task message in RabbitMQ. The message holds only a pointer to the segment, never the video itself. The queue has a size limit so a burst of uploads cannot overwhelm workers.
-3. **Process.** A worker pulls a task and claims the segment with a short-lived Redis key so no other worker repeats it. If the worker crashes, the key expires. The worker then selects frames with the sampling rule below, computes CLIP embeddings for them, and transcribes the speech with Whisper.
-4. **Save and combine.** The worker saves embeddings, transcript and timestamps in PostgreSQL and marks the segment done. When the last segment of a video finishes, a query lines up speech and visual results by timestamp into one timeline for the video, joining pieces split across segment boundaries.
+1. **Upload.** The API streams the file to a temp file, checks it with `ffprobe`, uploads it to MinIO and inserts
+   the `videos` row and one `PENDING` row per segment. It stores the indexing `config_version` on the video.
+2. **Queue.** It publishes one persistent message per segment, with publisher confirms. The message is a pointer
+   (video id, segment id, times, object key, config version), never video bytes. If the queue is full
+   (`QUEUE_MAX_LENGTH`, 10,000), the upload is undone and the API answers `503` with `Retry-After`.
+3. **Process.** A worker (prefetch 1) claims the segment row: `PROCESSING`, attempt + 1, its worker id. It checks
+   that its indexing settings match the video's `config_version`. Then it runs the segment:
+   - **frames:** fixed 1 fps by default, or the adaptive rule (`SAMPLING_MODE=adaptive`). Frames are letterboxed,
+     not center-cropped, then embedded with CLIP.
+   - **speech:** ffmpeg → 16 kHz audio → faster-whisper with word timestamps. In the 2 s overlap each word belongs
+     to exactly one segment, so nothing is stored twice.
+   - **scene cuts:** PySceneDetect, run in a child process.
+4. **Save.** One transaction checks that the worker still owns the segment (fencing), writes frames, transcripts
+   and cuts with upserts or delete-then-insert, and marks the segment `DONE`. On the last segment it also builds
+   scenes (mean frame embedding per scene), the timeline and the speech windows, and marks the video `READY`. Only
+   after the commit is the message acked.
 
-### 4.2 Frame selection rule (adaptive indexing)
+Running a segment twice gives the same database state, so redelivery is always safe.
 
-The rule is fixed and deterministic: the same video and settings always give the same frames. Nothing is learned.
+### 4.2 Searching
 
 ```text
-decode segment at low resolution (grayscale, downscaled)
-last_kept = first frame; accumulated = 0
-for each frame f:
-    accumulated += diff(f, previous_frame)        # mean pixel difference or histogram distance
-    gap = time(f) - time(last_kept)
-    if gap < MIN_GAP:                  continue    # caps busy scenes (start: 0.25 s)
-    if scene_cut(f) or accumulated >= THRESHOLD or gap >= MAX_GAP:   # MAX_GAP start: 20 s
-        keep(f); last_kept = f; accumulated = 0
+query ─> Redis cache? ─> planner ─> events (+ order relations)       no key / any error: whole query = one event
+                                      │ for each event
+                                      ▼
+            CLIP text vector ─> best scenes ─> best frames inside them   (pgvector, cosine)
+            content words    ─> matching 20 s speech windows            (Postgres full-text, ts_rank_cd)
+                                      │
+            fuse: score = w_visual · CLIP similarity + w_speech · text rank   (default 0.8 / 0.2)
+                                      │
+            one event ─> group nearby hits into moments
+            several   ─> temporal reranker ─> fallback to one event if no chain fits
 ```
 
-- A static slide never reaches the threshold, so it yields about one frame every `MAX_GAP`.
-- A fast action scene hits the cap of one frame per `MIN_GAP`.
-- Slow drift (a person walking across a room) still triggers because change accumulates.
-- Whisper transcribes all the audio, so speech coverage is not reduced. Savings apply to the vision side.
-- Known weak spot: shaky or noisy video can over-sample. `MIN_GAP` bounds the cost.
+- **Temporal reranker** (`vsearch/search/rerank.py`). Dynamic programming over the chain of events. It picks one
+  candidate per event in the same video with `t1 < t2 < …`, each gap within the plan's `max_gap_sec`, maximizing
+  `sum(score) − λ · sum(gaps)`. The moment is `[t1 − pad, tn + pad]`.
+- **Speech matches any content word**, not all of them, because questions contain words the speaker never said
+  ("where does he *say* …").
+- **Flat pictures.** When every candidate frame scores about the same (a lecture of similar slides), the speech
+  matches alone set the moment's bounds.
 
-`THRESHOLD`, `MIN_GAP` and `MAX_GAP` are the only tuned settings. We tune them on a validation set.
+### 4.3 Failures
 
-### 4.3 Searching (steps 5 to 7)
+| What goes wrong | What happens |
+|---|---|
+| Worker killed mid-segment | Its connection drops; RabbitMQ redelivers the message at once to another worker (attempt 2) |
+| Old worker comes back after its lease expired | Fencing: the save checks worker id + attempt and rolls back (`LostLease`) |
+| A segment keeps failing | Requeued until `MAX_ATTEMPTS` (3), then rejected to `segment_tasks_dlq`; video `FAILED` |
+| Queue full | Upload refused with `503` instead of overloading workers |
+| Redis down | Every search is a cache miss; search still works |
+| Planner unavailable | One-event search |
+| Postgres and the queue disagree | `python -m vsearch.pipeline.requeue [--video ID]` republishes unfinished segments |
 
-5. **Plan.** The Search API checks Redis for a cached answer. If there is none, an LLM turns the query into an ordered list of events and decides what matters most (for example `where does he say deadlock` leans on the transcript, `red sports car` leans on visuals).
-6. **Retrieve.** For each event, search coarse to fine: top scenes first, then frames inside the best scenes. This looks at a few hundred frames instead of every frame in the library.
-7. **Rerank.** Load timelines for the candidate videos and keep only sequences where the events happen in the right order and close together. Return the best match as video, start time, end time and clip link.
-
-### 4.4 When something goes wrong
-
-- If a worker dies, its Redis claim expires and RabbitMQ redelivers the unacknowledged task to another worker.
-- The new worker checks the segment's status in PostgreSQL and skips it if already `DONE`.
-- Writes are idempotent (upsert on `video_id, segment_id`), so a repeated run overwrites instead of duplicating.
-- The queue has a size limit and each worker prefetches only a few tasks, so overload shows up as queue length instead of memory blowups.
-
----
-
-## 5. Interfaces and data (proposed)
-
-### 5.1 REST API
+## 5. API
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/videos` | Upload a video, returns `video_id` |
-| `GET` | `/videos/{video_id}/status` | Segments total, done, failed |
-| `POST` | `/search` | Body: `{"query": "...", "top_k": 5}`, returns ranked moments |
-| `GET` | `/health` | Liveness check |
+| `POST` | `/videos` | Multipart upload (field `file`) → `201 {"video_id", "filename", "status": "INDEXING"}`. `400` not a video, `413` too large, `503` queue full. |
+| `GET` | `/videos/{video_id}/status` | `{"status", "filename", "duration_sec", "segments": {total, pending, processing, done, failed}, "progress"}` |
+| `POST` | `/search` | `{"query": "...", "top_k": 5}` → `{"query", "cached", "results": [...]}` |
+| `GET` | `/health` | Liveness |
+| `GET` | `/health/ready` | Postgres and MinIO reachable (`503` if not); reports Redis |
 
-Search response item:
+Search result item:
 
 ```json
-{ "video_id": "v42", "start_sec": 10.1, "end_sec": 38.0, "score": 0.83, "clip_url": "..." }
+{ "video_id": "3ff9de2f-…", "filename": "bunny_3min.mp4", "start_sec": 107.0, "end_sec": 111.0,
+  "score": 0.33, "clip_url": "http://localhost:9000/videos/raw/…?X-Amz-…#t=107.0,111.0" }
 ```
 
-### 5.2 Task message (Protocol Buffers)
-
-```proto
-message SegmentTask {
-  string video_id       = 1;
-  int32  segment_id     = 2;
-  double start_sec      = 3;
-  double end_sec        = 4;
-  string video_uri      = 5;   // pointer into object storage
-  int32  attempt        = 6;
-  string config_version = 7;   // sampling settings + model versions
-}
-```
-
-### 5.3 Query planner output
+Planner output (also used for hand-written plans in the evaluation):
 
 ```json
 {
@@ -161,173 +185,247 @@ message SegmentTask {
 }
 ```
 
-If the LLM call fails or returns invalid JSON, the fallback treats the query as one event.
-
-### 5.4 PostgreSQL tables
-
-```sql
-videos      (video_id PK, uri, duration_sec, status, created_at)
-segments    (video_id, segment_id, start_sec, end_sec, status, attempt, worker_id, updated_at,
-             PRIMARY KEY (video_id, segment_id))        -- status: PENDING | PROCESSING | DONE | FAILED
-scenes      (video_id, scene_id, start_sec, end_sec, embedding vector(512))   -- mean of frame embeddings
-frames      (video_id, segment_id, ts_sec, scene_id, embedding vector(512),
-             PRIMARY KEY (video_id, segment_id, ts_sec))
-transcripts (video_id, segment_id, start_sec, end_sec, text, tsv tsvector)
-timeline    (video_id, start_sec, end_sec, kind, text)  -- merged speech + visual intervals
-```
-
-Embedding size depends on the CLIP variant (512 shown for ViT-B/32). Add an HNSW or IVFFlat index on `frames.embedding` and `scenes.embedding`, and a GIN index on `transcripts.tsv` so speech matches can use PostgreSQL full-text search.
-
-### 5.5 Redis keys
-
-| Key | Type | Use |
-|---|---|---|
-| `claim:{video_id}:{segment_id}` | string, `SET NX EX 60`, value = worker id | One worker per segment; renewed while working |
-| `job:{video_id}:progress` | hash (`total`, `done`, `failed`) | Fast status reads |
-| `cache:search:{hash(query)}` | string (JSON), short TTL | Cached search results |
-
-### 5.6 RabbitMQ settings
-
-- Durable queue `segment_tasks` with a maximum length and `reject-publish` overflow so producers are slowed down when full.
-- Manual acknowledgements, sent only after results are saved. Prefetch count of 1 to 2 per worker.
-- Dead-letter queue `segment_tasks_dlq` after a set number of attempts, so one bad segment cannot loop forever.
-
-### 5.7 Reranking logic
-
-For each video, take the top-N candidate times per event and find the sequence `t1 < t2 < ... < tn` that satisfies every `before/after` relation within `max_gap_sec` and maximizes:
+## 6. Repository layout
 
 ```text
-sum(event_score_i) - lambda * sum(gap_i)
+vsearch/
+  common/       shared contracts (contracts.py), config, db, storage, logging
+  api/          FastAPI app, Redis cache, public clip URLs                         (Tanay)
+  pipeline/     ingest, worker loop, queue backends (rabbitmq / postgres), requeue (Tanay)
+  indexing/     sampling, frames, Whisper, scene cuts, persist, finalize            (Aditya)
+  models/       CLIP embedder                                                       (Aditya)
+  search/       planner, retrieve, fusion, grouping, rerank, timeline, CLI          (Darshil)
+db/init/        schema for a brand-new database volume
+db/migrations/  numbered migrations (1xx Tanay, 2xx Aditya, 3xx Darshil), applied by scripts/migrate.py
+eval/           datasets (Charades-STA, MIT lectures), labelled queries, metrics, Experiment C
+tests/          per area: api, pipeline, indexing, search
+scripts/        e2e_demo.sh, migrate.py, verify.sh
+docs/           area guides (docs/areas/*.md), work plan, team status
+Dockerfile.api, Dockerfile.worker, docker-compose.yml
 ```
 
-Each event score combines the modalities with the planner's weights: `w_visual * CLIP similarity + w_speech * full-text rank`. Return `[t1 - pad, tn + pad]` as the moment.
+## 7. How to run
 
----
+For a presentation, the [live demo runbook](https://claude.ai/artifact/JRwaZRCgE4R8Xgf1RLVSJ9) has a
+step-by-step script with expected outputs: upload, watch workers, search and play, cache, database tour, killing
+a worker, and speech and picture + speech queries.
 
-## 6. Repository layout (proposed)
+### 7.1 Prerequisites
 
-> **Actual layout:** the code lives in one Python package, `vsearch/` (`common/`, `pipeline/`, `api/`,
-> `models/`, `indexing/`, `search/`), split by owner. See `docs/WORK_PLAN.md` §2 for the real tree and
-> `OWNERS` for who owns what. The tree below is the original proposal.
+- **Docker Desktop** (or Docker Engine with Compose v2), running. On a Mac: `open -a Docker`. Give it at least
+  8 GB of memory.
+- **ffmpeg** on the host, only to generate or cut test videos (`brew install ffmpeg`).
+- **[uv](https://docs.astral.sh/uv/)**, only to run tests, the evaluation, or the code outside containers.
+- About 25 GB of disk: each image is about 4 to 11 GB, and the models (~1 GB) download on first use into the
+  `model_cache` volume.
 
-```text
-.
-├── README.md
-├── docker-compose.yml        # full local stack
-├── docs/                     # architecture.png, proposal
-├── proto/                    # .proto files (SegmentTask, planner, search)
-├── services/
-│   ├── api/                  # FastAPI gateway: upload, search, job status
-│   ├── worker/               # segmenter, frame selection, CLIP, Whisper
-│   ├── planner/              # query planner (LLM + fallback)
-│   └── search/               # candidate search + temporal reranker
-├── db/                       # schema.sql, migrations
-├── k8s/                      # Kubernetes manifests
-├── eval/                     # datasets, labeled queries, metric scripts
-└── scripts/                  # experiment runners, fault injection
-```
-
----
-
-## 7. Local development
-
-The whole stack should run on a laptop with `docker-compose` (RabbitMQ, Redis, PostgreSQL with pgvector, MinIO, one worker) using 1 to 2 minute test videos. Use this before spending any cloud time.
-
-Planned commands (to be filled in as Phase 1 lands):
+### 7.2 Configure
 
 ```bash
-docker compose up --build          # start the stack
-python scripts/upload_sample.py    # upload a short test video
-python scripts/search.py "red car" # run a query
+git clone <this repo> && cd distributed-video-search
+cp .env.example .env
 ```
 
-Configuration (broker URL, database URL, bucket, sampling settings, model names) comes from environment variables, with a `.env.example` committed to the repo. Never commit keys.
+Edit `.env`: set `POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD`. Optionally set `ANTHROPIC_API_KEY` to turn on the
+query planner (ordered-event search). Without it, every query is one event. Never commit `.env`.
 
----
+### 7.3 Quick start: one command
 
-## 8. Debugging and testing
-
-- **Build locally first.** Reproduce bugs on a laptop before touching the cluster.
-- **Traceable logs.** Every log line includes `video_id`, `segment_id` and `worker_id`, so one segment can be followed from upload to index.
-- **Queue visibility.** The RabbitMQ management page shows queue length and unacknowledged messages. We also log processing time per segment. A stuck stage shows up as a growing queue.
-- **Re-running failed work.** Segment status lives in PostgreSQL, so stuck or failed segments can be put back on the queue. We delete worker pods on purpose to test recovery.
-- **Tests.**
-  - Unit tests for the frame selection rule and the ordering logic, using small hand-made timelines.
-  - An end-to-end test that uploads a short video and checks that a known query returns the right time range.
-
----
-
-## 9. Evaluation plan
-
-We use pretrained models, so there is no model training. We tune three settings (`THRESHOLD`, `MIN_GAP`, `MAX_GAP`) on a validation set and report on a separate test set.
-
-**Data:** about 10 hours of video, a mix of lecture recordings and short everyday-activity clips (for example a subset of a public dataset such as Charades-STA). We write and label 30 to 40 queries with correct start and end times, in three levels: simple, compositional and temporal.
-
-Suggested query file (`eval/queries.jsonl`), one per line:
-
-```json
-{"id": "q07", "level": "temporal", "query": "person gets out of a red car and then enters a building", "video_id": "v42", "start_sec": 16.0, "end_sec": 38.0}
+```bash
+WORKERS=2 scripts/e2e_demo.sh
 ```
 
-| Experiment | What we change | What we measure |
+This builds the images, starts every service with two workers, generates a 40-second test video, uploads it, polls
+until it is `READY`, and runs a search. It ends with ranked results and a `clip_url`; open the link in a browser.
+With your own video and query:
+
+```bash
+WORKERS=2 scripts/e2e_demo.sh lecture.mp4 "where does he explain big O notation"
+```
+
+The first run is slow, because it builds the images and downloads CLIP and Whisper. Later runs reuse them.
+
+### 7.4 Step by step
+
+**Start the stack** (Postgres, MinIO, Redis, RabbitMQ, migrations, API, two workers):
+
+```bash
+docker compose up -d --build --scale worker=2
+until curl -fsS localhost:8000/health/ready; do sleep 2; done; echo
+docker compose ps
+```
+
+**Get a test video.** Any MP4 works. These cut 3 minutes of openly licensed videos from the Internet Archive:
+
+```bash
+mkdir -p ~/vsearch-demo && cd ~/vsearch-demo
+ffmpeg -y -ss 0   -t 180 -i "https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4" -c copy bunny_3min.mp4
+ffmpeg -y -ss 600 -t 180 -i "https://archive.org/download/MIT6.006S20/MIT6_006S20_02_04_Lecture_1_300k.mp4" -c copy lecture_3min.mp4
+ffmpeg -y -ss 0   -t 180 -i "https://archive.org/download/Tears-of-Steel/tears_of_steel_720p.mp4" -c copy tears_3min.mp4
+cd -
+```
+
+Big Buck Bunny and Tears of Steel © Blender Foundation, CC BY 3.0. MIT 6.006 Lecture 1, MIT OpenCourseWare,
+CC BY-NC-SA 4.0.
+
+**Upload, watch, search** (or do the same from http://localhost:8000/docs):
+
+```bash
+curl -F file=@$HOME/vsearch-demo/bunny_3min.mp4 localhost:8000/videos      # -> {"video_id": "...", "status": "INDEXING"}
+curl localhost:8000/videos/<video_id>/status                                # repeat until "status": "READY"
+curl -X POST localhost:8000/search -H 'content-type: application/json' \
+     -d '{"query": "a butterfly", "top_k": 3}'
+```
+
+Paste a result's `clip_url` into a browser and it plays from `start_sec`. Run the same search again within 60 s
+and the response says `"cached": true`.
+
+**Look inside:**
+
+| What | Where | Login |
 |---|---|---|
-| **A. Scaling** | 1, 2 and 4 worker pods | Hours of video indexed per hour, GPU use, queue length over time |
-| **B. Adaptive indexing** | Fixed 1 FPS, uniform sampling with the same number of frames, adaptive sampling at several thresholds | Number of embeddings, GPU time, storage, Recall@K, plotted as accuracy against cost |
-| **C. Temporal search** | Plain frame search versus ordered-event search | Recall@K and overlap with the true time range, for all three query levels |
-| **D. Failure recovery** | Kill one worker during indexing | Recovery time, segments redone, whether the final index matches a run with no failure |
+| API docs | http://localhost:8000/docs | none |
+| RabbitMQ (`segment_tasks`, `segment_tasks_dlq`) | http://localhost:15672 | `vsearch` / `vsearch_dev` |
+| MinIO (bucket `videos`) | http://localhost:9001 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from `.env` |
+| Worker logs | `docker compose logs -f worker` | |
+| Database | `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'` | |
+| Cache keys | `docker compose exec redis redis-cli --scan --pattern 'cache:search:*'` | |
 
-The key comparison in B is against uniform sampling at the **same frame budget**. Beating fixed 1 FPS alone is not enough.
+**Kill a worker mid-job.** Upload a longer video, then while the workers log `claimed` lines:
 
----
+```bash
+docker kill $(docker compose ps -q worker | head -1)
+```
 
-## 10. Plan, work split and checklist
+The other worker claims the dropped segment again (`attempt 2`) and the video still reaches `READY` with
+`"failed": 0`. Bring the second worker back with `docker compose up -d --scale worker=2`.
 
-### Work split
+**Stop or reset:**
 
-| Stream | Scope | Owner |
-|---|---|---|
-| 1. Infrastructure | API, storage, queue, Redis, Kubernetes | TBD |
-| 2. Workers and indexing | Segmenting, frame selection, CLIP, Whisper | TBD |
-| 3. Timelines and search | Timeline building, query planner, reranker | TBD |
+```bash
+docker compose down        # stop; data and models stay in their volumes
+docker compose down -v     # also delete every volume: indexed videos, database, and the model cache
+```
 
-All three of us share the experiments and the final report.
+### 7.5 Run without containers (development)
 
-### Phases
+The infrastructure still runs in Docker, but the Python code runs on the host. This is faster to iterate on and
+can use the Mac GPU (MPS) for CLIP.
 
-- [ ] **Phase 1: Baseline.** Upload API, storage, queue, one worker type, CLIP embeddings in PostgreSQL, basic search with fixed-rate sampling, all running locally.
-- [ ] **Phase 2: Adaptive indexing and speech.** Whisper transcripts, the frame selection rule, timelines built from vision and speech.
-- [ ] **Phase 3: Sequences and deployment.** Query planner and temporal reranker; move to Kubernetes with Redis claims.
-- [ ] **Phase 4: Experiments.** Run experiments A to D, scripted so they can run unattended, and fix problems they reveal.
-- [ ] **Phase 5: Wrap-up.** Final report, demo and presentation.
+```bash
+uv sync
+docker compose up -d postgres minio minio-init redis rabbitmq
+uv run python scripts/migrate.py                         # idempotent
+uv run python -m vsearch.pipeline.ingest video.mp4       # upload + PENDING segments
+uv run python -m vsearch.pipeline.worker                 # run in several terminals to share the work
+uv run python -m vsearch.search "a person opens a door" --top-k 5
+uv run python -m vsearch.api --port 8000                 # the API on the host
+```
 
-### Definition of done for the core system
+On the host the queue defaults to the Postgres `segments` table (`QUEUE_BACKEND=postgres`). Set
+`QUEUE_BACKEND=rabbitmq` to use RabbitMQ. Ingest and workers must use the same indexing settings, or segments fail
+with `config mismatch`. For faster dev runs set `TRANSCRIBE=false SCENES=false`.
 
-- [ ] A video can be uploaded and indexed end to end.
-- [ ] A plain-English query returns a video and a time range.
-- [ ] A two-event ordered query works and beats frame-only search on our labeled queries.
-- [ ] Killing a worker mid-index results in a correct final index.
-- [ ] Experiments A to D have results and plots.
+### 7.6 Tests
 
----
+```bash
+uv run pytest                                   # 213 tests with fakes: no database, models or API key
+RUN_DB_TESTS=1      uv run pytest tests/pipeline tests/indexing   # claims, leases, fencing on the docker Postgres
+RUN_CLIP_TESTS=1    uv run pytest tests/indexing                  # real CLIP
+RUN_WHISPER_TESTS=1 uv run pytest tests/indexing                  # real Whisper (macOS `say` audio)
+RUN_E2E_TESTS=1     uv run pytest tests/api                       # upload -> worker -> status -> search -> cache
+```
 
-## 11. Stretch goals and risks
+### 7.7 Evaluation (Experiment C)
 
-**Stretch goals** (only if the core is finished early): OCR for on-screen text, short action captions from a small vision-language model, Spark for building timelines, a dedicated vector database such as Milvus, automatic worker scaling with KEDA, and recommending related moments from a viewing history.
+```bash
+uv run python -m eval.charades_sta       # 150 Charades-STA clips (non-commercial licence: never commit them)
+uv run python -m eval.charades_levels    # compositional + ordered queries from Charades' labels
+uv run python -m eval.lectures           # 3 MIT OpenCourseWare lectures
+# index them (ingest + worker), then:
+uv run python -m eval.experiment_c --queries eval/queries/darshil.jsonl \
+    eval/data/charades_sta/queries.jsonl eval/data/charades_sta/queries_levels.jsonl --split test
+```
 
-**Risks and fallbacks**
+Results go to `eval/data/results/exp_c/` (git-ignored). See `docs/areas/search.md`.
 
-| Risk | Plan |
+### 7.8 Troubleshooting
+
+| Symptom | Fix |
 |---|---|
-| GPU access and cost | Develop on small videos locally, save larger runs for scaling experiments, fall back to a reduced CPU version and say so |
-| Search quality from simple models | Report results honestly even if gains are modest |
-| Falling behind schedule | Cut in this order: the 4-worker run (keep 1 and 2), the third query level, the second sampling baseline in experiment B |
+| Connection reset right after `docker compose up` | The API is still starting: wait for `/health/ready` |
+| `/health/ready` returns `503` | Postgres or MinIO not healthy yet: `docker compose ps`, then `docker compose up -d` |
+| Status stays `pending` | No workers: `docker compose up -d --scale worker=2` (a `docker kill`ed worker does not restart itself) |
+| Segments `FAILED` with "config mismatch" | Indexing settings in `.env` changed between upload and worker start: restart workers, upload again |
+| `clip_url` says "Request has expired" | Links last 1 hour: search again |
+| Everything slow the first time | Models are downloading into `model_cache` |
+| Windows: each request takes ~2 s | Set `POSTGRES_HOST=127.0.0.1` and `S3_ENDPOINT_URL=http://127.0.0.1:9000` |
 
----
+All settings, with defaults, are listed in `docs/areas/pipeline.md`, `docs/areas/indexing.md` and
+`docs/areas/search.md`.
 
-## 12. Team conventions
+## 8. Results
 
-- Work on feature branches and open a pull request into `main`. At least one teammate reviews before merging.
-- Keep services idempotent: running the same task twice must be harmless.
-- Log with the shared fields (`video_id`, `segment_id`, `worker_id`) everywhere.
-- Pin model versions and sampling settings in `config_version` so results are reproducible.
-- Update this README when a **(proposed)** detail changes.
+Measured on 3 December 2026 on one MacBook Air (services in Docker, workers on macOS). These are not cloud speeds.
+Details are in the final report.
+
+| | Result |
+|---|---|
+| Indexed | 153 videos, 3.84 h, 581 segments, 14,690 frames, no retries needed |
+| Indexing speed, one worker | Lectures with Whisper: 4.3× faster than real time (Whisper is 85% of the time). Activity clips without speech: 31× |
+| Scaling (10-min lecture, 22 segments) | 136 s with 1 worker, 109 s with 2, 115 s with 4. Four workers share one CPU, so they gain nothing |
+| Crash recovery (`kill -9`, 3 runs) | 3/3 videos finished; segment taken over in 4–5 s, saved in 11–12 s; stored data identical to a run with no crash |
+| Search latency (100 queries) | Median 52 ms uncached, 12.5 ms from the Redis cache |
+| Tests | 228 pass (213 by default, 15 need a real service or model) |
+
+**Search accuracy** (Recall@1 at IoU 0.5; ordered search uses hand-written plans):
+
+| Query set | Frame-only | Picture + speech | Ordered |
+|---|---|---|---|
+| Lectures, events in order, right video | 0/4 | 0/4 | **3/4** |
+| Lectures, events in order, all 153 videos | 0/4 | 0/4 | **2/4** |
+| Charades, events in order, right video | **6/29** | 6/29 | 2/29 |
+| Charades, simple, right video | 88/446 | 88/446 | 88/446 |
+
+Ordered search helps when events are minutes apart and each one has its own spoken cue (lectures). It does worse
+on short 30-second household clips. Finding the right clip among 150 similar ones is close to chance.
+
+## 9. Limits and changes from the proposal
+
+**Limits**
+
+- Search accuracy is weak on many similar short clips; the lecture sample is small (12 queries).
+- The Claude planner has been tested only with a fake client. Without a key, queries are one event.
+- Scaling was measured on one laptop. Whisper on the CPU is the main bottleneck.
+- One Postgres and one MinIO, with no replication. Frame search has no approximate index (scenes do, via HNSW).
+- CLIP can't read on-screen text (no OCR).
+- Not ready for public use: no login, no per-user data, no rate limit.
+- A rejected upload can leave an orphan file. If the API dies between commit and publish, run
+  `python -m vsearch.pipeline.requeue`.
+
+**What changed from the proposal**
+
+| Proposed | Built |
+|---|---|
+| Kubernetes on Google Cloud, GPU node | Docker Compose on one machine; `--scale worker=N` |
+| gRPC + Protocol Buffers | REST + JSON |
+| Redis keys with expiry for segment claims | Postgres row locks, leases and attempt-number fencing |
+| Redis job progress hash | Status read from the `segments` table |
+| Spark timeline job, Milvus / etcd | PostgreSQL (timeline, speech windows, pgvector) |
+| Experiments A–D | A (scaling), C (temporal search) and D (crash recovery) run. B (adaptive vs fixed sampling) not run: adaptive sampling is built but off by default |
+| OCR, captions, autoscaling, dashboards | Not built |
+
+## 10. Team, ownership and docs
+
+| Area | Owner | Code | Guide |
+|---|---|---|---|
+| Infrastructure + pipeline (API, queue, workers, containers) | Tanay | `vsearch/api`, `vsearch/pipeline` | `docs/areas/pipeline.md` |
+| Indexing (sampling, CLIP, Whisper, scenes) | Aditya | `vsearch/indexing`, `vsearch/models` | `docs/areas/indexing.md` |
+| Search (planner, retrieval, fusion, reranker, evaluation) | Darshil | `vsearch/search`, `eval` | `docs/areas/search.md` |
+
+- Cross-area function signatures and data shapes: `vsearch/common/contracts.py`. Ownership rules: `OWNERS`,
+  `CLAUDE.md`. Plan: `docs/WORK_PLAN.md`.
+- Work on `<name>/<topic>` branches and open a pull request into `main`; a teammate reviews before merging.
+- Every log line carries `video_id`, `segment_id` and `worker_id`. All timestamps are global video seconds.
+- Data credits: Charades / Charades-STA (non-commercial research use; not included), MIT OpenCourseWare 6.006 and
+  6.172 lectures (CC BY-NC-SA 4.0), Blender Foundation open movies (CC BY 3.0).
