@@ -2,7 +2,7 @@
 
 **Team:** Tanay Raj, Aditya Gupta, Darshil Anish Shah · Datacenter Scale Computing, CU Boulder, December 2026
 
-**Demo video:** https://youtu.be/fcFqwr2wwvo · **Live demo runbook:** https://claude.ai/artifact/JRwaZRCgE4R8Xgf1RLVSJ9
+**Demo video:** https://youtu.be/fcFqwr2wwvo
 
 Upload videos and search them in plain English. Results are **moments**, not single frames: a video, a start time,
 an end time, and a link that plays just that part. Search uses both what is **shown** (CLIP image embeddings) and
@@ -200,15 +200,16 @@ db/migrations/  numbered migrations (1xx Tanay, 2xx Aditya, 3xx Darshil), applie
 eval/           datasets (Charades-STA, MIT lectures), labelled queries, metrics, Experiment C
 tests/          per area: api, pipeline, indexing, search
 scripts/        e2e_demo.sh, migrate.py, verify.sh
+demo/           tears_3min.mp4, the video used in our demo (Tears of Steel, CC BY 3.0)
 docs/           area guides (docs/areas/*.md), work plan, team status
 Dockerfile.api, Dockerfile.worker, docker-compose.yml
 ```
 
 ## 7. How to run
 
-For a presentation, the [live demo runbook](https://claude.ai/artifact/JRwaZRCgE4R8Xgf1RLVSJ9) has a
-step-by-step script with expected outputs: upload, watch workers, search and play, cache, database tour, killing
-a worker, and speech and picture + speech queries.
+The video used in our demo is in the repo: `demo/tears_3min.mp4`, the first 3 minutes of *Tears of Steel*
+(© Blender Foundation, CC BY 3.0). It has both clear pictures and clear speech, so it shows visual search,
+speech search and the two combined. Section 7.4 uses it.
 
 ### 7.1 Prerequisites
 
@@ -255,7 +256,9 @@ until curl -fsS localhost:8000/health/ready; do sleep 2; done; echo
 docker compose ps
 ```
 
-**Get a test video.** Any MP4 works. These cut 3 minutes of openly licensed videos from the Internet Archive:
+**Use the demo video.** `demo/tears_3min.mp4` is already in the repo, so you can skip straight to the upload.
+Any other MP4 works too. These commands cut 3 minutes of openly licensed videos from the Internet Archive
+(the last one recreates `demo/tears_3min.mp4`):
 
 ```bash
 mkdir -p ~/vsearch-demo && cd ~/vsearch-demo
@@ -268,14 +271,26 @@ cd -
 Big Buck Bunny and Tears of Steel © Blender Foundation, CC BY 3.0. MIT 6.006 Lecture 1, MIT OpenCourseWare,
 CC BY-NC-SA 4.0.
 
-**Upload, watch, search** (or do the same from http://localhost:8000/docs):
+**Upload, watch, search** (or do the same from http://localhost:8000/docs). From the repo root:
 
 ```bash
-curl -F file=@$HOME/vsearch-demo/bunny_3min.mp4 localhost:8000/videos      # -> {"video_id": "...", "status": "INDEXING"}
-curl localhost:8000/videos/<video_id>/status                                # repeat until "status": "READY"
+curl -F file=@demo/tears_3min.mp4 localhost:8000/videos     # -> {"video_id": "...", "status": "INDEXING"}
+curl localhost:8000/videos/<video_id>/status                 # repeat until "status": "READY" (about 50 s, 2 workers)
 curl -X POST localhost:8000/search -H 'content-type: application/json' \
-     -d '{"query": "a butterfly", "top_k": 3}'
+     -d '{"query": "an old man looking at a brain, this is pretty freaky", "top_k": 3}'
 ```
+
+These are the queries from our demo. Run the first two, then the third, to see picture and speech working together:
+
+| Query | What it searches | Top result in `tears_3min.mp4` |
+|---|---|---|
+| `an old man looking at a brain` | picture only | not specific enough on its own |
+| `this is pretty freaky` | speech only | about 50–63 s: the right area, but it spans two scenes |
+| `an old man looking at a brain, this is pretty freaky` | picture + speech | about 57–64 s: a man with a mechanical eye looks at a brain on a plate |
+| `a man and a woman on a bridge in amsterdam, she says we're done` | picture + speech | about 24–54 s (the break-up; "We're done" at 44 s) |
+| `a rocket engine countdown, four three two one` | picture + speech | about 4–10 s |
+
+Times and scores shift a little depending on which other videos are indexed.
 
 Paste a result's `clip_url` into a browser and it plays from `start_sec`. Run the same search again within 60 s
 and the response says `"cached": true`.
